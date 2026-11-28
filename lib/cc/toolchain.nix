@@ -115,8 +115,6 @@ let
   effectiveClang = if clang != null then clang else buildPkgs.clang;
   # clang.cc is the unwrapped clang (has the actual clang binary)
   clangUnwrapped = effectiveClang.cc;
-  # clang.cc.lib has the resource directory with builtin headers
-  clangLib = clangUnwrapped.lib;
   # LLVM major version for resource directory path (e.g., "19" from "19.1.7")
   clangMajorVersion = builtins.head (pkgs.lib.splitString "." clangUnwrapped.version);
   # LLVM bintools (ar, nm, objdump, etc.) taken from the LLVM release that
@@ -558,25 +556,28 @@ let
     } > $out
   '';
 
-  # Sandbox -isystem flags: within Bazel's sandbox, headers are accessed
-  # through the deps repo symlinks, not direct Nix store paths
+  # Headers through the deps repo's symlinks, as Bazel's sandbox sees them; clang's builtin
+  # ones by the path its -resource-dir names, which it then searches once: the first copy
+  # of stdatomic.h would #include_next a second, which its include guard leaves empty.
   compileIsystemFlags =
     if isClang then
       ''
-        "-isystem", "@DEPS@/clang-lib/lib/clang/${clangMajorVersion}/include",
-        "-isystem", "@DEPS@/gcc-lib/include/c++/${gccVersion}",
-        "-isystem", "@DEPS@/gcc-lib/include/c++/${gccVersion}/${targetTriple}",
+        "-isystem", "${toolchainClang}/resource-root/include",
         ${libcIsystemFlags}"-no-canonical-prefixes",
       ''
     else
       ''
-        "-isystem", "@DEPS@/gcc-lib/include/c++/${gccVersion}",
-        "-isystem", "@DEPS@/gcc-lib/include/c++/${gccVersion}/${targetTriple}",
         "-isystem", "@DEPS@/gcc-lib/lib/gcc/${targetTriple}/${gccVersion}/include",
         "-isystem", "@DEPS@/gcc-lib/lib/gcc/${targetTriple}/${gccVersion}/include-fixed",
         ${libcIsystemFlags}"-no-canonical-prefixes",
         "-fno-canonical-system-headers",
       '';
+
+  # libstdc++'s headers, for C++ compiles only: its stdatomic.h would shadow the C one.
+  cxxIsystemFlags = ''
+    "-isystem", "@DEPS@/gcc-lib/include/c++/${gccVersion}",
+    "-isystem", "@DEPS@/gcc-lib/include/c++/${gccVersion}/${targetTriple}",
+  '';
 
   # module_map: clang only (layering_check); header parsing: supportsHeaderParsing.
   ccToolchainBuild = pkgs.writeText "BUILD.bazel" ''
@@ -601,6 +602,8 @@ let
         deps = "@${depsRepoName}//:all",
         compile_isystem_flags = [
     ${compileIsystemFlags}    ],
+        cxx_isystem_flags = [
+    ${cxxIsystemFlags}    ],
         link_flags = [${linkFlags}],
         cxx_standard = "${cxxStandard}",
         c_standard = "${cStandard}",
@@ -684,7 +687,6 @@ let
 
   # Toolchain dependencies - conditionally include libc
   # Both GCC and Clang toolchains need gcc-lib (for libstdc++ headers)
-  # Clang additionally needs clang-lib (for builtin headers like stdarg.h)
   localConfigCcDeps = pkgs.runCommand "local_config_cc_toolchain_deps" { } ''
     mkdir -p $out
     echo 'package(default_visibility = ["//visibility:public"])' > $out/${generatedBuild}
@@ -695,7 +697,6 @@ let
     # has only the static .a). Exposed so the link search path can prefer the
     # shared C++ runtime for both gcc and clang.
     ln -s ${effectiveGcc.cc.lib or effectiveGcc.cc} $out/gcc-lib-shared
-    ${if isClang then "ln -s ${clangLib} $out/clang-lib" else ""}
     ${if libc != null then "ln -s ${libc} $out/libc" else ""}
     ${if libcDev != null then "ln -s ${libcDev} $out/libc-dev" else ""}
     ln -s ${if isClang then effectiveLlvmBintools else binutils} $out/binutils

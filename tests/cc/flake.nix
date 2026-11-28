@@ -1702,6 +1702,60 @@
           };
         }) stdcxxexpFamilies;
 
+        # C11 <stdatomic.h> in C, from the compiler rather than libstdc++, whose
+        # headers only C++ compiles and header parses search, ahead of libc's.
+        stdatomicChecks = pkgs.lib.mapAttrs' (
+          family: f:
+          let
+            exe = if f.windows then ".exe" else "";
+          in
+          pkgs.lib.nameValuePair "stdatomic-${family}" (mkShellCheck {
+            name = "stdatomic-${family}";
+            variant = variants.default;
+            shell.toolchains.default = f.cfg;
+            script = ''
+              platform=--platforms=@local_config_cc_default//:platform
+              parse=(--features=parse_headers --process_headers_in_dependencies)
+              # The CppCompile command lines of $1 matching the regex $2, under the flags after them.
+              argv() {
+                local target=$1 match=$2
+                shift 2
+                bazel aquery $platform "$@" "mnemonic(\"CppCompile\", $target)" --output=jsonproto \
+                  | jq -r '(.actions // [])[].arguments | join(" ")' | { grep -E -- "$match" || true; }
+              }
+              # $1: with or without libstdc++'s headers, on the $3 actions of $2; the rest are flags.
+              expect() {
+                local want=$1 target=$2 what=$3 lines
+                shift 3
+                lines=$(argv $target "$@")
+                [ -n "$lines" ] || { fail "no $what of $target"; return; }
+                echo "$target: $(grep -c -- '/include/c++/' <<<"$lines" || true) of $(wc -l <<<"$lines") $what actions search libstdc++"
+                if [ "$want" = with ]; then
+                  if grep -v -q -- '/include/c++/' <<<"$lines"; then fail "a $what of $target does not search libstdc++"; fi
+                elif grep -q -- '/include/c++/' <<<"$lines"; then
+                  fail "a $what of $target searches libstdc++"
+                fi
+              }
+              expect without //stdatomic:c_test compile ' -c '
+              expect with //stdatomic:cxx_test compile ' -c '
+              expect without //stdatomic:c_header 'header parse' ' -fsyntax-only' "''${parse[@]}"
+              expect with //stdatomic:cxx_header 'header parse' ' -fsyntax-only' "''${parse[@]}"
+              bazel build $platform "''${parse[@]}" //stdatomic:c_header //stdatomic:cxx_header \
+                || fail "could not parse //stdatomic's headers"
+              for lang in c c++; do
+                t=''${lang/++/xx}_test
+                if bazel build $platform //stdatomic:$t; then
+                  got=$(${f.runner} ./bazel-bin/stdatomic/$t${exe} | tr -d '\r') || fail "$t failed"
+                  echo "$t: $got"
+                  [ "$got" = "flazel stdatomic $lang ok" ] || fail "$t printed $got"
+                else
+                  fail "could not build //stdatomic:$t"
+                fi
+              done
+            '';
+          })
+        ) stdcxxexpFamilies;
+
         # C compiles and C header parses get none of warnings_pedantic's C++-only
         # flags, which GCC's cc1 rejects for C; C++ ones get all of them.
         pedanticWarnings = mkShellCheck {
@@ -1987,7 +2041,7 @@
             inherit variant;
           };
         }) otherVariants;
-        generatedChecks = versionedChecks // stdcxxexpChecks;
+        generatedChecks = versionedChecks // stdcxxexpChecks // stdatomicChecks;
       in
       {
         # nix flake check builds all; nix build .#checks.<system>.clang runs one.

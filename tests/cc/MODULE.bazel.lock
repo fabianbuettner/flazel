@@ -148,7 +148,7 @@
   "moduleExtensions": {
     "@@flazel~//bazel:nix_cc.bzl%nix_cc": {
       "general": {
-        "bzlTransitiveDigest": "2ghxfJsDX2QuFbODZco4sACKJJDAeTjNmml0rmbR28s=",
+        "bzlTransitiveDigest": "/KKxUaweNEocIfUtEm8oxtq/nKofe3V7eKC5y3jfocU=",
         "usagesDigest": "choDY/OKZ4QiGSnAeT8okYndjxHsnYtiAxe93Ys/bzs=",
         "recordedFileInputs": {
           "@@//MODULE.bazel": "00eaf0bfc4200d151f749a7ecd0a2776d31d8df343bb84727489c62442e101f0"

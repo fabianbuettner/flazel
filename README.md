@@ -841,6 +841,9 @@ semantics, such as its floating-point rules, that a GNU dialect would change.
 predefines it and mingw-w64's does not, so declarations like `M_PI` are visible
 on both.
 
+libstdc++'s headers are on the include path of C++ compiles only: its
+`stdatomic.h`, a C++23 wrapper, would hide the compiler's C11 one from C.
+
 `unaligned_vector_moves` has the assembler encode GCC's aligned vector moves as
 unaligned ones. On 64-bit Windows, GCC places some 32-byte-aligned stack
 objects, such as a by-value AVX argument's copy, where the ABI's 16-byte stack

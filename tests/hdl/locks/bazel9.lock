@@ -216,7 +216,7 @@
   "moduleExtensions": {
     "@@flazel+//bazel:nix_cc.bzl%nix_cc": {
       "general": {
-        "bzlTransitiveDigest": "2ghxfJsDX2QuFbODZco4sACKJJDAeTjNmml0rmbR28s=",
+        "bzlTransitiveDigest": "/KKxUaweNEocIfUtEm8oxtq/nKofe3V7eKC5y3jfocU=",
         "usagesDigest": "fdexh3GDMTkWwe8e4vF5UqOKp+Kd32IPJz6Yaf8UYpI=",
         "recordedInputs": [],
         "generatedRepoSpecs": {

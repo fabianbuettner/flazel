@@ -348,7 +348,8 @@ def _impl(ctx):
         feature(
             name = "compile_flags",
             enabled = True,
-            flag_sets = [flag_set(
+            # The C++ directories come first, as their headers #include_next the C ones.
+            flag_sets = _cxx_flag_sets(_with_deps_root(ctx, ctx.attr.cxx_isystem_flags)) + [flag_set(
                 actions = _COMPILE_ACTIONS,
                 # mcfgthread's atomic.h includes __FILE__, an execroot-relative path;
                 # Bazel adds "-iquote ." only for the main repository.
@@ -645,6 +646,7 @@ cc_toolchain_config = rule(
         "c_standard": attr.string(mandatory = True),
         "compile_isystem_flags": attr.string_list(mandatory = True),
         "compiler": attr.string(mandatory = True),
+        "cxx_isystem_flags": attr.string_list(mandatory = True),
         "cxx_standard": attr.string(mandatory = True),
         # The toolchain's deps repo, for the @DEPS@ substitution.
         "deps": attr.label(mandatory = True),

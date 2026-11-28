@@ -190,11 +190,10 @@ def _nix_cc_deps_repo_impl(repository_ctx):
     """Creates the toolchain deps repository.
 
     Mirrors every entry the Nix derivation placed in the deps directory
-    (GENERATED_BUILD plus gcc, gcc-lib, clang-lib, libc, libc-dev, binutils as
+    (GENERATED_BUILD plus gcc, gcc-lib, libc, libc-dev, binutils as
     applicable). Enumerating rather than hardcoding the dep names keeps this
     in lockstep with localConfigCcDeps in lib/cc/toolchain.nix: a hardcoded
-    list silently dropped clang-lib, leaving Clang toolchains with a dangling
-    -isystem path.
+    list silently drops an entry it does not name.
     """
     path, present = repo_source(repository_ctx)
     if not present:

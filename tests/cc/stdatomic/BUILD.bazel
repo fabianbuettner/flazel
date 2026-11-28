@@ -1,0 +1,25 @@
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
+
+# C11 atomics from the compiler's <stdatomic.h>, not libstdc++'s C++ wrapper.
+cc_test(
+    name = "c_test",
+    srcs = ["c_test.c"],
+)
+
+# libstdc++'s headers still reach C++, ahead of libc's.
+cc_test(
+    name = "cxx_test",
+    srcs = ["cxx_test.cc"],
+)
+
+# The same split for header parsing (parse_headers).
+cc_library(
+    name = "c_header",
+    hdrs = ["c_atomics.h"],
+    features = ["parse_headers_as_c"],
+)
+
+cc_library(
+    name = "cxx_header",
+    hdrs = ["cxx_atomics.h"],
+)
