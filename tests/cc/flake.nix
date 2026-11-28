@@ -1756,6 +1756,73 @@
           })
         ) stdcxxexpFamilies;
 
+        # Under -c opt, one compile per source, to a PIC object outside Windows, C and
+        # C++ ones with -fno-semantic-interposition, and a cc_shared_library that
+        # links and runs with no feature requested (none on the static musl toolchain).
+        mkPicCheck =
+          {
+            name,
+            family,
+            variant,
+          }:
+          let
+            f = stdcxxexpFamilies.${family};
+            exe = if f.windows then ".exe" else "";
+            shared = family != "musl";
+          in
+          mkShellCheck {
+            inherit name variant;
+            shell.toolchains.default = f.cfg;
+            script = ''
+              opt=(--platforms=@local_config_cc_default//:platform -c opt)
+              compiles=$(bazel aquery "''${opt[@]}" 'mnemonic("CppCompile", //hello:greeting)' --output=jsonproto \
+                | jq -r '(.actions // [])[].arguments | join(" ")')
+              count=$(grep -c . <<<"$compiles" || true)
+              objects=$(grep -o -- ' -o [^ ]*' <<<"$compiles" | sed 's/^ -o //' | tr '\n' ' ')
+              echo "//hello:greeting under -c opt: $count compiles, to $objects"
+              [ "$count" = 1 ] || fail "-c opt compiles greeting.cc $count times"
+              # The C++ compile and a C one.
+              c_compiles=$(bazel aquery "''${opt[@]}" 'mnemonic("CppCompile", //stdatomic:c_test)' --output=jsonproto \
+                | jq -r '(.actions // [])[].arguments | join(" ")')
+              c_count=$(grep -c -- ' -c stdatomic/c_test\.c ' <<<"$c_compiles" || true)
+              [ "$c_count" = 1 ] || fail "-c opt has $c_count compiles of c_test.c, want 1"
+              compiles+=$'\n'$c_compiles
+              ${
+                if f.windows then
+                  ''
+                    case $objects in *.pic.*) fail "a Windows compile writes a PIC object" ;; esac
+                    for flag in -fPIC -fno-semantic-interposition; do
+                      if grep -q -- " $flag " <<<"$compiles"; then fail "a Windows compile passes $flag"; fi
+                    done
+                  ''
+                else
+                  ''
+                    case $objects in *.pic.o\ ) ;; *) fail "greeting.cc does not compile to a PIC object" ;; esac
+                    for flag in -fPIC -fno-semantic-interposition; do
+                      if grep -v -q -- " $flag " <<<"$compiles"; then fail "a C or C++ compile lacks $flag"; fi
+                    done
+                  ''
+              }
+              ${pkgs.lib.optionalString shared ''
+                if bazel build "''${opt[@]}" //shared:shared; then
+                  got=$(${f.runner} ./bazel-bin/shared/shared${exe} | tr -d '\r') || fail "shared failed"
+                  echo "shared: $got"
+                  [ "$got" = "flazel cc ok" ] || fail "shared printed $got"
+                else
+                  fail "could not build //shared:shared under -c opt"
+                fi
+              ''}
+            '';
+          };
+        picChecks = pkgs.lib.mapAttrs' (
+          family: _:
+          pkgs.lib.nameValuePair "pic-${family}" (mkPicCheck {
+            name = "pic-${family}";
+            inherit family;
+            variant = variants.default;
+          })
+        ) stdcxxexpFamilies;
+
         # C compiles and C header parses get none of warnings_pedantic's C++-only
         # flags, which GCC's cc1 rejects for C; C++ ones get all of them.
         pedanticWarnings = mkShellCheck {
@@ -2032,6 +2099,11 @@
           "gcc14-no-parse-headers${variant.suffix}" = mkGcc14Check variant;
           "marker-flip${variant.suffix}" = mkMarkerFlip variant;
           "cross-only${variant.suffix}" = mkCrossOnly variant;
+          "pic-gcc${variant.suffix}" = mkPicCheck {
+            name = "pic-gcc";
+            family = "gcc";
+            inherit variant;
+          };
           "mingw64${variant.suffix}" = mkCcCheck {
             name = "flazel-cc-mingw64${variant.suffix}";
             cfg = mingw64Cfg;
@@ -2041,7 +2113,7 @@
             inherit variant;
           };
         }) otherVariants;
-        generatedChecks = versionedChecks // stdcxxexpChecks // stdatomicChecks;
+        generatedChecks = versionedChecks // stdcxxexpChecks // stdatomicChecks // picChecks;
       in
       {
         # nix flake check builds all; nix build .#checks.<system>.clang runs one.

@@ -141,22 +141,35 @@ def _link_inputs_features():
         ),
     ]
 
-# -fPIC for objects linked into shared libraries; executables still link
-# statically (no supports_dynamic_linker). Not on Windows, where -fPIC only
-# warns.
-def _pic_features():
+# PIC objects, one compile per source in every mode: prefer_pic_for_opt_binaries
+# links them into -c opt executables too, which would otherwise compile each
+# source twice. Executables link their libraries statically (no
+# supports_dynamic_linker). Not on Windows, where -fPIC only warns; symbol
+# interposition is ELF's, and clang warns that the flag is unused on Mach-O.
+def _pic_features(elf):
     return [
         feature(name = "supports_pic", enabled = True),
+        feature(name = "prefer_pic_for_opt_binaries", enabled = True),
         feature(
             name = "pic",
             enabled = True,
-            flag_sets = [flag_set(
-                actions = _COMPILE_ACTIONS,
-                flag_groups = [flag_group(
-                    flags = ["-fPIC"],
-                    expand_if_available = "pic",
-                )],
-            )],
+            flag_sets = [
+                flag_set(
+                    actions = _COMPILE_ACTIONS,
+                    flag_groups = [flag_group(
+                        flags = ["-fPIC"],
+                        expand_if_available = "pic",
+                    )],
+                ),
+            ] + ([
+                flag_set(
+                    actions = [ACTION_NAMES.c_compile] + _CXX_CODEGEN_ACTIONS,
+                    flag_groups = [flag_group(
+                        flags = ["-fno-semantic-interposition"],
+                        expand_if_available = "pic",
+                    )],
+                ),
+            ] if elf else []),
         ),
     ]
 
@@ -607,7 +620,7 @@ def _impl(ctx):
                 with_features = [with_feature_set(features = ["dbg"])],
             )],
         ),
-    ] + (_windows_features() if targets_windows else _pic_features()) + (_elf_features(ctx.attr.loads_shared_objects) if ctx.attr.object_format == "elf" else []) + (_clang_features() if ctx.attr.is_clang else []) + (_mingw_gcc_features(ctx.attr.target_cpu) if ctx.attr.compiler == "mingw-gcc" else []) + parse_headers_features
+    ] + (_windows_features() if targets_windows else _pic_features(ctx.attr.object_format == "elf")) + (_elf_features(ctx.attr.loads_shared_objects) if ctx.attr.object_format == "elf" else []) + (_clang_features() if ctx.attr.is_clang else []) + (_mingw_gcc_features(ctx.attr.target_cpu) if ctx.attr.compiler == "mingw-gcc" else []) + parse_headers_features
 
     return cc_common.create_cc_toolchain_config_info(
         ctx = ctx,

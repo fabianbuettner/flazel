@@ -825,6 +825,16 @@ Bazel `--features=` flags wired to compiler/linker options.
 | `assume_4_byte_aligned_stack` | `-mincoming-stack-boundary=2` | 32-bit Windows with GCC (mingw-w64), C and C++ compiles and links |
 | `big_objects` | `-Wa,-mbig-obj` | Windows with GCC (mingw-w64), C and C++ compiles (not under `lto`) and links |
 
+Outside Windows, objects are PIC and each source compiles once in every mode:
+`prefer_pic_for_opt_binaries` links the PIC objects into `-c opt` executables
+too, rather than compiling a second, non-PIC set. On ELF, every PIC C and C++
+compile, in every mode, adds `-fno-semantic-interposition`, so a shared
+library's calls to its own exported functions bind directly and cannot be
+interposed, and GCC may inline them. Opt out with
+`--features=-prefer_pic_for_opt_binaries` (non-PIC executables),
+`--features=-supports_pic` (no PIC objects at all) or
+`--copt=-fsemantic-interposition` (interposable calls again).
+
 `bind_now` turns the RELRO every supported linker already applies into full
 RELRO. A consumer wants it here rather than as `--linkopt=-Wl,-z,now`, which
 mingw-w64's linker rejects and which Bazel cannot drop for one platform.
