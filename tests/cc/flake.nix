@@ -104,18 +104,17 @@
           };
 
         # Windows (mingw-w64) from a nixpkgs cross package set.
-        mkMingwCfg =
-          cross:
-          flazel.lib.cc.mkConfig {
-            inherit pkgs;
-            gcc = cross.buildPackages.gcc;
-            target = {
-              triple = cross.stdenv.hostPlatform.config;
-              libc = cross.windows.mingw_w64;
-              libcName = "mingw";
-              threads = cross.windows.mcfgthreads;
-            };
+        mkMingwArgs = cross: {
+          inherit pkgs;
+          gcc = cross.buildPackages.gcc;
+          target = {
+            triple = cross.stdenv.hostPlatform.config;
+            libc = cross.windows.mingw_w64;
+            libcName = "mingw";
+            threads = cross.windows.mcfgthreads;
           };
+        };
+        mkMingwCfg = cross: flazel.lib.cc.mkConfig (mkMingwArgs cross);
         mingw32Cfg = mkMingwCfg pkgs.pkgsCross.mingw32;
         mingw64Cfg = mkMingwCfg pkgs.pkgsCross.mingwW64;
         # Runs a Windows executable under Wine: headless, throwaway prefix.
@@ -197,7 +196,7 @@
               } > $dev/lib/pkgconfig/pcprobe-unreadable.pc
             '';
 
-        gccCfg = flazel.lib.cc.mkConfig {
+        gccArgs = {
           inherit pkgs;
           nixpkgsLibs = {
             headers_probe = headersProbe;
@@ -212,6 +211,7 @@
             pcprobe_unreadable = pkgconfigProbe;
           };
         };
+        gccCfg = flazel.lib.cc.mkConfig gccArgs;
 
         # What the generated repo records for each module, in the dynamic and the static
         # layout, and where the static one puts the lib/ directory.
@@ -272,10 +272,11 @@
             [ "$failed" = 0 ] && echo ok > $out
           '';
 
-        clangCfg = flazel.lib.cc.mkConfig {
+        clangArgs = {
           inherit pkgs;
           compiler = "clang";
         };
+        clangCfg = flazel.lib.cc.mkConfig clangArgs;
 
         # A linker that, unlike bfd, accepts --start-lib.
         moldCfg = flazel.lib.cc.mkConfig {
@@ -285,15 +286,16 @@
 
         # Fully static (musl) toolchain: the other axis of static-vs-dynamic.
         # Produces a binary with no dynamic dependencies at all.
-        staticCfg = flazel.lib.cc.mkConfig {
+        staticArgs = {
           inherit pkgs;
           static = true;
         };
+        staticCfg = flazel.lib.cc.mkConfig staticArgs;
 
         # Freestanding (no libc) toolchain: -ffreestanding compile side +
         # -nostdlib link side. Kept on the x86_64-linux triple so the resulting
         # bare binary still runs in the build sandbox via raw syscalls.
-        freestandingCfg = flazel.lib.cc.mkConfig {
+        freestandingArgs = {
           inherit pkgs;
           target = {
             triple = "x86_64-unknown-linux-gnu";
@@ -302,6 +304,7 @@
             freestanding = true;
           };
         };
+        freestandingCfg = flazel.lib.cc.mkConfig freestandingArgs;
 
         # Three toolchains for one triple, each with its own zlib; clang's
         # differs from gcc's only in the store path the probe's RUNPATH names.
@@ -1591,7 +1594,7 @@
         };
         # A hosted Linux cross toolchain, run under qemu-user.
         aarch64 = pkgs.pkgsCross.aarch64-multiplatform;
-        aarch64Cfg = flazel.lib.cc.mkConfig {
+        aarch64Args = {
           inherit pkgs;
           gcc = aarch64.buildPackages.gcc;
           target = {
@@ -1601,39 +1604,40 @@
             binutils = aarch64.buildPackages.binutils;
           };
         };
+        aarch64Cfg = flazel.lib.cc.mkConfig aarch64Args;
 
         # The libstdc++ toolchains: a stacktrace-<family> and a stdcxxexp-<family>
         # check each. runner runs a cross toolchain's executables, also on hosts
         # without binfmt, where nothing else would. What a Windows
-        # trace holds: README.md, Windows.
-        stdcxxexpFamilies = {
+        # trace holds: README.md, Windows. args are the toolchain's mkConfig arguments.
+        stdcxxexpFamilies = builtins.mapAttrs (_: f: f // { cfg = flazel.lib.cc.mkConfig f.args; }) {
           gcc = {
-            cfg = gccCfg;
+            args = gccArgs;
             windows = false;
             runner = "";
           };
           clang = {
-            cfg = clangCfg;
+            args = clangArgs;
             windows = false;
             runner = "";
           };
           musl = {
-            cfg = staticCfg;
+            args = staticArgs;
             windows = false;
             runner = "";
           };
           aarch64 = {
-            cfg = aarch64Cfg;
+            args = aarch64Args;
             windows = false;
             runner = "${pkgs.qemu-user}/bin/qemu-aarch64";
           };
           mingw64 = {
-            cfg = mingw64Cfg;
+            args = mkMingwArgs pkgs.pkgsCross.mingwW64;
             windows = true;
             runner = "${wineRunner}";
           };
           mingw32 = {
-            cfg = mingw32Cfg;
+            args = mkMingwArgs pkgs.pkgsCross.mingw32;
             windows = true;
             runner = "${wineRunner}";
           };
@@ -1756,72 +1760,332 @@
           })
         ) stdcxxexpFamilies;
 
-        # Under -c opt, one compile per source, to a PIC object outside Windows, C and
-        # C++ ones with -fno-semantic-interposition, and a cc_shared_library that
-        # links and runs with no feature requested (none on the static musl toolchain).
-        mkPicCheck =
+        # One relocationModel's compiles, executables and shared libraries, exec tools
+        # included. //pie:pie and //pie:pde each compile under one model only, so each
+        # model is the others' control.
+        mkRelocationCheck =
           {
             name,
             family,
             variant,
+            model,
           }:
           let
             f = stdcxxexpFamilies.${family};
             exe = if f.windows then ".exe" else "";
-            shared = family != "musl";
+            pic = model == "pic";
+            shared = pic && family != "musl";
+            picObjects = pic && !f.windows;
+            # The model's flags on ELF, which "pic" expresses through -fPIC.
+            modelFlags =
+              {
+                pie = {
+                  compile = "-fPIE";
+                  link = if f.args.static or false then "-static-pie" else "-pie";
+                };
+                pde = {
+                  compile = "-fno-pie";
+                  link = "-no-pie";
+                };
+              }
+              .${model} or null;
+            explicitModel = !pic && !f.windows;
+            # A toolchain whose executables run here also builds the exec tools; a
+            # cross one cannot (cross-only).
+            buildsExecTools = f.runner == "";
           in
           mkShellCheck {
             inherit name variant;
-            shell.toolchains.default = f.cfg;
+            shell.toolchains.default = flazel.lib.cc.mkConfig (f.args // { relocationModel = model; });
             script = ''
-              opt=(--platforms=@local_config_cc_default//:platform -c opt)
-              compiles=$(bazel aquery "''${opt[@]}" 'mnemonic("CppCompile", //hello:greeting)' --output=jsonproto \
-                | jq -r '(.actions // [])[].arguments | join(" ")')
-              count=$(grep -c . <<<"$compiles" || true)
-              objects=$(grep -o -- ' -o [^ ]*' <<<"$compiles" | sed 's/^ -o //' | tr '\n' ' ')
-              echo "//hello:greeting under -c opt: $count compiles, to $objects"
-              [ "$count" = 1 ] || fail "-c opt compiles greeting.cc $count times"
-              # The C++ compile and a C one.
-              c_compiles=$(bazel aquery "''${opt[@]}" 'mnemonic("CppCompile", //stdatomic:c_test)' --output=jsonproto \
-                | jq -r '(.actions // [])[].arguments | join(" ")')
-              c_count=$(grep -c -- ' -c stdatomic/c_test\.c ' <<<"$c_compiles" || true)
-              [ "$c_count" = 1 ] || fail "-c opt has $c_count compiles of c_test.c, want 1"
-              compiles+=$'\n'$c_compiles
+              p=(--platforms=@local_config_cc_default//:platform)
+              # Arguments of the actions with mnemonic $1 of $2 under the bazel flags
+              # after them, one action per line.
+              actions_of() {
+                local mnemonic=$1 target=$2
+                shift 2
+                bazel aquery "''${p[@]}" "$@" "mnemonic(\"$mnemonic\", $target)" --output=jsonproto \
+                  | jq -r '(.actions // [])[].arguments | join(" ")'
+              }
+              all=
+              for mode in opt fastbuild; do
+                compiles=$(actions_of CppCompile //hello:greeting -c $mode)
+                count=$(grep -c . <<<"$compiles" || true)
+                objects=$(grep -o -- ' -o [^ ]*' <<<"$compiles" | sed 's/^ -o //' | tr '\n' ' ')
+                echo "//hello:greeting under -c $mode: $count compiles, to $objects"
+                [ "$count" = 1 ] || fail "-c $mode compiles greeting.cc $count times"
+                ${
+                  if picObjects then
+                    ''
+                      case $objects in */greeting.pic.o\ ) ;; *) fail "-c $mode: greeting.cc does not compile to a PIC object" ;; esac
+                    ''
+                  else if f.windows then
+                    ''
+                      case $objects in *.pic.*) fail "-c $mode: a Windows compile writes a PIC object" ;; esac
+                    ''
+                  else
+                    ''
+                      case $objects in */greeting.o\ ) ;; *) fail "-c $mode: greeting.cc does not compile to greeting.o" ;; esac
+                    ''
+                }
+                c_compiles=$(actions_of CppCompile //stdatomic:c_test -c $mode)
+                c_count=$(grep -c -- ' -c stdatomic/c_test\.c ' <<<"$c_compiles" || true)
+                [ "$c_count" = 1 ] || fail "-c $mode has $c_count compiles of c_test.c, want 1"
+                all+=$compiles$'\n'$c_compiles$'\n'
+              done
+              ${pkgs.lib.optionalString buildsExecTools ''
+                # Exec-configuration compiles of //hello:hello, built as a tool.
+                exec_compiles=$(bazel aquery "''${p[@]}" 'mnemonic("CppCompile", deps(//:hello_exec))' --output=jsonproto \
+                  | jq -r '[(.configuration // [])[] | select(.mnemonic | test("-exec")) | .id] as $exec
+                    | (.actions // [])[] | select(.configurationId as $c | $exec | index($c)) | .arguments | join(" ")')
+                exec_count=$(grep -c -E -- ' -c hello/(greeting|main)\.cc ' <<<"$exec_compiles" || true)
+                echo "//:hello_exec: $exec_count exec-configuration compiles of //hello:hello"
+                [ "$exec_count" = 2 ] || fail "$exec_count exec-configuration compiles of //hello:hello, want 2"
+                all+=$exec_compiles$'\n'
+                if bazel build "''${p[@]}" //:hello_exec; then
+                  got=$(cat bazel-bin/hello_exec.txt)
+                  [ "$got" = "flazel cc ok" ] || fail "the exec tool printed $got"
+                else
+                  fail "could not build //:hello_exec"
+                fi
+              ''}
+              ${pkgs.lib.optionalString explicitModel ''
+                # Preprocessed assembly takes the model too.
+                asm=$(actions_of CppCompile //embed:c_part | grep -- ' -c embed/asm_marker\.S ' || true)
+                [ -n "$asm" ] || fail "no compile of embed/asm_marker.S"
+                all+=$asm$'\n'
+                bazel build "''${p[@]}" //embed:c_part || fail "could not build //embed:c_part"
+              ''}
+              for flag in -fPIC -fno-semantic-interposition; do
+                ${
+                  if picObjects then
+                    ''
+                      if grep . <<<"$all" | grep -v -q -- " $flag "; then fail "a C or C++ compile lacks $flag"; fi
+                    ''
+                  else
+                    ''
+                      if grep -q -- " $flag " <<<"$all"; then fail "a C or C++ compile passes $flag"; fi
+                    ''
+                }
+              done
               ${
-                if f.windows then
+                if explicitModel then
                   ''
-                    case $objects in *.pic.*) fail "a Windows compile writes a PIC object" ;; esac
-                    for flag in -fPIC -fno-semantic-interposition; do
-                      if grep -q -- " $flag " <<<"$compiles"; then fail "a Windows compile passes $flag"; fi
+                    if grep . <<<"$all" | grep -v -q -- " ${modelFlags.compile} "; then fail "a compile lacks ${modelFlags.compile}"; fi
+                    # A trailing space, so the last argument matches " flag " too.
+                    links=$(actions_of CppLink //hello:hello -c opt | sed 's/$/ /')
+                    [ -n "$links" ] || fail "no link of //hello:hello"
+                    if grep -v -q -- " ${modelFlags.link} " <<<"$links"; then fail "the link of //hello:hello lacks ${modelFlags.link}"; fi
+                    ${pkgs.lib.optionalString (model == "pie" && (f.args.static or false)) ''
+                      for flag in -static -pie; do
+                        if grep -q -- " $flag " <<<"$links"; then fail "the static-pie link of //hello:hello passes $flag"; fi
+                      done
+                    ''}
+                  ''
+                else if f.windows && !pic then
+                  ''
+                    for flag in -fPIE -fno-pie; do
+                      if grep -q -- " $flag " <<<"$all"; then fail "a Windows compile passes $flag"; fi
                     done
                   ''
                 else
-                  ''
-                    case $objects in *.pic.o\ ) ;; *) fail "greeting.cc does not compile to a PIC object" ;; esac
-                    for flag in -fPIC -fno-semantic-interposition; do
-                      if grep -v -q -- " $flag " <<<"$compiles"; then fail "a C or C++ compile lacks $flag"; fi
-                    done
-                  ''
+                  ""
               }
+              ${pkgs.lib.optionalString (!f.windows) ''
+                # $1 compiles only where its #error, $3, does not fire; $2: built or refused.
+                probe() {
+                  if bazel build "''${p[@]}" "$1" 2>$TMPDIR/probe.err; then
+                    [ "$2" = built ] && echo "$1 compiles under ${model}" || fail "$1 compiled under ${model}"
+                  elif grep -q -- "$3" $TMPDIR/probe.err; then
+                    [ "$2" = refused ] && echo "$1 refused under ${model}" \
+                      || { cat $TMPDIR/probe.err >&2; fail "$1 did not compile under ${model}"; }
+                  else
+                    cat $TMPDIR/probe.err >&2
+                    fail "$1 failed for another reason"
+                  fi
+                }
+                probe //pie:pie ${if model == "pie" then "built" else "refused"} 'flazel: not compiled as PIE'
+                probe //pie:pde ${if model == "pde" then "built" else "refused"} 'flazel: not compiled as PDE'
+              ''}
+              if bazel build "''${p[@]}" -c opt //hello:hello; then
+                got=$(${f.runner} ./bazel-bin/hello/hello${exe} | tr -d '\r') || fail "hello failed"
+                echo "hello: $got"
+                [ "$got" = "flazel cc ok" ] || fail "hello printed $got"
+              else
+                fail "could not build //hello:hello under -c opt"
+              fi
+              ${pkgs.lib.optionalString explicitModel ''
+                kind=$(${pkgs.file}/bin/file -L -b bazel-bin/hello/hello)
+                echo "hello is: $kind"
+                ${
+                  if model == "pie" then
+                    ''
+                      case $kind in *"LSB pie executable"*) ;; *) fail "hello is not a pie executable" ;; esac
+                      ${pkgs.lib.optionalString (f.args.static or false) ''
+                        case $kind in *"static-pie linked"*) ;; *) fail "hello is not static-pie linked" ;; esac
+                      ''}
+                    ''
+                  else
+                    ''
+                      case $kind in *"LSB executable"*) ;; *) fail "hello is not a position-dependent executable" ;; esac
+                    ''
+                }
+              ''}
               ${pkgs.lib.optionalString shared ''
-                if bazel build "''${opt[@]}" //shared:shared; then
+                if bazel build "''${p[@]}" -c opt //shared:shared; then
                   got=$(${f.runner} ./bazel-bin/shared/shared${exe} | tr -d '\r') || fail "shared failed"
                   echo "shared: $got"
                   [ "$got" = "flazel cc ok" ] || fail "shared printed $got"
                 else
                   fail "could not build //shared:shared under -c opt"
                 fi
+                bazel build "''${p[@]}" -c opt //shared:libprinter_linkshared.so \
+                  || fail "could not build //shared:libprinter_linkshared.so under -c opt"
+              ''}
+              ${pkgs.lib.optionalString (!pic) ''
+                bazel build "''${p[@]}" -c opt //hello:greeting || fail "could not build the archive of //hello:greeting"
+                for target in //shared:shared //shared:libprinter_linkshared.so; do
+                  if bazel build "''${p[@]}" -c opt $target 2>$TMPDIR/shared.err; then
+                    fail "$target linked under ${model}"
+                  elif refusal=$(grep -m1 'mkConfig sets relocationModel = "${model}"' $TMPDIR/shared.err); then
+                    echo "$target refused: $refusal"
+                  else
+                    cat $TMPDIR/shared.err >&2
+                    fail "under ${model}, $target failed without naming the model"
+                  fi
+                done
+                if bazel build "''${p[@]}" --force_pic //hello:greeting 2>$TMPDIR/force_pic.err; then
+                  fail "--force_pic built //hello:greeting under ${model}"
+                elif refusal=$(grep -m1 'PIC compilation is requested but the toolchain does not support it' $TMPDIR/force_pic.err); then
+                  echo "--force_pic refused: $refusal"
+                else
+                  cat $TMPDIR/force_pic.err >&2
+                  fail "under ${model}, --force_pic failed for another reason"
+                fi
               ''}
             '';
           };
-        picChecks = pkgs.lib.mapAttrs' (
-          family: _:
-          pkgs.lib.nameValuePair "pic-${family}" (mkPicCheck {
-            name = "pic-${family}";
-            inherit family;
+        relocationCheck =
+          model: family:
+          pkgs.lib.nameValuePair "${model}-${family}" (mkRelocationCheck {
+            name = "${model}-${family}";
+            inherit family model;
             variant = variants.default;
-          })
-        ) stdcxxexpFamilies;
+          });
+        relocationChecks = builtins.listToAttrs (
+          map (relocationCheck "pic") (builtins.attrNames stdcxxexpFamilies)
+          ++ map (relocationCheck "pie") (builtins.attrNames stdcxxexpFamilies)
+          ++ map (relocationCheck "pde") [
+            "gcc"
+            "clang"
+            "musl"
+            "aarch64"
+          ]
+        );
+
+        # Which relocationModel values mkConfig refuses, each beside an accepted
+        # control on the same arguments. Mach-O is evaluated through the resolved
+        # relocationModel only, so nothing is built for it.
+        relocationModelEval =
+          let
+            accepts =
+              args: model:
+              (builtins.tryEval
+                (flazel.lib.cc.mkConfig (args // { relocationModel = model; })).bazelNixDeps.drvPath
+              ).success;
+            machoArgs = {
+              inherit pkgs;
+              target.triple = "aarch64-apple-darwin";
+            };
+            machoAccepts =
+              model:
+              (builtins.tryEval
+                (flazel.lib.cc.mkConfig (machoArgs // { relocationModel = model; })).relocationModel
+              ).success;
+          in
+          assert !accepts freestandingArgs "pie";
+          assert accepts freestandingArgs "pde";
+          assert accepts staticArgs "pie";
+          assert !machoAccepts "pde";
+          assert machoAccepts "pie";
+          assert machoAccepts "pic";
+          assert !accepts clangArgs null;
+          assert !accepts clangArgs "pdx";
+          assert accepts clangArgs "pic";
+          pkgs.runCommand "flazel-cc-relocation-model-eval" { } "echo ok > $out";
+
+        # Under "pie" analysis refuses a driver -static in target.linkFlags, as parsed
+        # tokens, and accepts the flags that only look alike; refused is the flag the
+        # message names, or null. Analysis only: target.linkFlags replaces flazel's
+        # own list, so these toolchains could not link.
+        mkPieLinkFlagsCheck =
+          {
+            name,
+            linkFlags,
+            refused,
+          }:
+          mkShellCheck {
+            inherit name;
+            variant = variants.default;
+            shell.toolchains.default = flazel.lib.cc.mkConfig {
+              inherit pkgs;
+              relocationModel = "pie";
+              target.linkFlags = linkFlags;
+            };
+            script = ''
+              aquery() {
+                bazel aquery 'mnemonic("CppLink", //hello:hello)' --output=jsonproto >/dev/null 2>$TMPDIR/aquery.err
+              }
+              ${
+                if refused == null then
+                  ''
+                    if aquery; then echo "accepted: "${pkgs.lib.escapeShellArg linkFlags}; else cat $TMPDIR/aquery.err >&2; fail ${pkgs.lib.escapeShellArg linkFlags}" was refused"; fi
+                  ''
+                else
+                  ''
+                    if aquery; then
+                      fail ${pkgs.lib.escapeShellArg linkFlags}" was accepted under pie"
+                    elif refusal=$(grep -m1 -- 'flazel: target.linkFlags passes ${refused} under' $TMPDIR/aquery.err); then
+                      echo "refused: $refusal"
+                    else
+                      cat $TMPDIR/aquery.err >&2
+                      fail ${pkgs.lib.escapeShellArg linkFlags}" failed for another reason"
+                    fi
+                  ''
+              }
+            '';
+          };
+        pieLinkFlagsChecks =
+          pkgs.lib.mapAttrs'
+            (
+              case: c:
+              pkgs.lib.nameValuePair "pie-link-flags-${case}" (
+                mkPieLinkFlagsCheck (c // { name = "pie-link-flags-${case}"; })
+              )
+            )
+            {
+              dash-static = {
+                linkFlags = ''"-static",'';
+                refused = "-static";
+              };
+              double-dash-static = {
+                linkFlags = ''"--static",'';
+                refused = "--static";
+              };
+              single-quoted = {
+                linkFlags = "'-static',";
+                refused = "-static";
+              };
+              # The second -Xlinker is the first one's argument, so -static is the driver's.
+              xlinker-pair = {
+                linkFlags = ''"-Xlinker", "-Xlinker", "-static",'';
+                refused = "-static";
+              };
+              accepted = {
+                linkFlags = ''"-static-pie", "-static-libgcc", "-static-libstdc++", "-Wl,-static", "-Xlinker", "-static", "-Xlinker", "-Xlinker", "-Xlinker", "-static",'';
+                refused = null;
+              };
+            };
 
         # From C++ and C, #embed finds a source file and a generated one by workspace
         # path through embed_dirs: the program runs, a .d names each relative to the
@@ -2194,10 +2458,11 @@
           "gcc14-no-parse-headers${variant.suffix}" = mkGcc14Check variant;
           "marker-flip${variant.suffix}" = mkMarkerFlip variant;
           "cross-only${variant.suffix}" = mkCrossOnly variant;
-          "pic-gcc${variant.suffix}" = mkPicCheck {
+          "pic-gcc${variant.suffix}" = mkRelocationCheck {
             name = "pic-gcc";
             family = "gcc";
             inherit variant;
+            model = "pic";
           };
           "mingw64${variant.suffix}" = mkCcCheck {
             name = "flazel-cc-mingw64${variant.suffix}";
@@ -2208,7 +2473,13 @@
             inherit variant;
           };
         }) otherVariants;
-        generatedChecks = versionedChecks // stdcxxexpChecks // stdatomicChecks // picChecks // embedChecks;
+        generatedChecks =
+          versionedChecks
+          // stdcxxexpChecks
+          // stdatomicChecks
+          // relocationChecks
+          // pieLinkFlagsChecks
+          // embedChecks;
       in
       {
         # nix flake check builds all; nix build .#checks.<system>.clang runs one.
@@ -2477,6 +2748,7 @@
           big-objects-mingw32 = bigObjectsMingw32;
           pedantic-warnings = pedanticWarnings;
           gcc14-no-embed-dir = gcc14NoEmbedDir;
+          relocation-model-eval = relocationModelEval;
           compiler-id = compilerId;
           compiler-id-mingw64 = compilerIdMingw64;
           compiler-id-mingw32 = compilerIdMingw32;

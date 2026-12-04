@@ -302,6 +302,57 @@ def _clang_features():
         ),
     ]
 
+# "pie" and "pde": executables only, their model explicit on ELF rather than
+# the compiler's configured default. PE has no such model; Mach-O executables
+# are always PIE, and toolchain.nix refuses "pde" there. A pic feature without
+# flags keeps rules_cc from adding its legacy one, which passes -fPIC, so
+# --force_pic fails analysis. A static "pie" link is -static-pie alone: with
+# -static the driver drops -pie, and with -pie it links a dynamic PIE.
+def _executable_relocation_features(model, elf, links_statically):
+    no_pic = [feature(name = "pic")]
+    if not elf:
+        return no_pic
+    pie_link = "-static-pie" if links_statically else "-pie"
+    compile_flag, link_flag = {"pde": ("-fno-pie", "-no-pie"), "pie": ("-fPIE", pie_link)}[model]
+    return no_pic + [feature(
+        name = "relocation_model",
+        enabled = True,
+        flag_sets = [
+            flag_set(
+                actions = _COMPILE_ACTIONS,
+                flag_groups = [flag_group(flags = [compile_flag])],
+            ),
+            flag_set(
+                actions = [ACTION_NAMES.cpp_link_executable],
+                flag_groups = [flag_group(flags = [link_flag])],
+            ),
+        ],
+    )]
+
+# Under "pie" a driver -static overrides -pie, and breaks GCC's -static-pie.
+# The token after each -Xlinker is the linker's, as -Wl,-static is.
+def _refuse_static_driver_flag(link_flags):
+    linker_token = False
+    for flag in link_flags:
+        if linker_token:
+            linker_token = False
+        elif flag == "-Xlinker":
+            linker_token = True
+        elif flag in ["-static", "--static"]:
+            fail("flazel: target.linkFlags passes %s under relocationModel = \"pie\", which it overrides: remove it; with static = true, flazel links \"pie\" as -static-pie itself." % flag)
+
+# Under "pie" and "pde" a shared library link fails, naming the model:
+# README.md, relocationModel, says why it may not link silently.
+def _no_shared_library_action_configs():
+    return [
+        action_config(
+            action_name = name,
+            enabled = True,
+            tools = [tool(path = "bin/no_shared_libraries")],
+        )
+        for name in [ACTION_NAMES.cpp_link_dynamic_library, ACTION_NAMES.cpp_link_nodeps_dynamic_library]
+    ]
+
 # As rules_cc's parse_headers_support: a wrapper creates the .h.processed
 # that the compiler does not write under -fsyntax-only, and parse_headers_as_c
 # parses a target's headers as C.
@@ -362,6 +413,14 @@ def _with_deps_root(ctx, flags):
 
 def _impl(ctx):
     targets_windows = ctx.attr.object_format == "pe"
+    elf = ctx.attr.object_format == "elf"
+    pic = ctx.attr.relocation_model == "pic"
+    if ctx.attr.relocation_model == "pie" and elf:
+        _refuse_static_driver_flag(ctx.attr.link_flags)
+    if pic:
+        relocation_features = [] if targets_windows else _pic_features(elf)
+    else:
+        relocation_features = _executable_relocation_features(ctx.attr.relocation_model, elf, ctx.attr.links_statically)
     parse_headers_action_configs, parse_headers_features = _parse_headers(ctx)
 
     # libc headers' GNU declarations via -U__STRICT_ANSI__, the GNU keywords an ISO dialect turns off via -fasm; ISO semantics stay.
@@ -644,7 +703,7 @@ def _impl(ctx):
                 with_features = [with_feature_set(features = ["dbg"])],
             )],
         ),
-    ] + (_windows_features() if targets_windows else _pic_features(ctx.attr.object_format == "elf")) + (_elf_features(ctx.attr.loads_shared_objects) if ctx.attr.object_format == "elf" else []) + (_clang_features() if ctx.attr.is_clang else []) + (_mingw_gcc_features(ctx.attr.target_cpu) if ctx.attr.compiler == "mingw-gcc" else []) + parse_headers_features + _embed_dir_features(ctx.attr.supports_embed_dir)
+    ] + (_windows_features() if targets_windows else []) + relocation_features + (_elf_features(ctx.attr.loads_shared_objects) if elf else []) + (_clang_features() if ctx.attr.is_clang else []) + (_mingw_gcc_features(ctx.attr.target_cpu) if ctx.attr.compiler == "mingw-gcc" else []) + parse_headers_features + _embed_dir_features(ctx.attr.supports_embed_dir)
 
     return cc_common.create_cc_toolchain_config_info(
         ctx = ctx,
@@ -672,7 +731,7 @@ def _impl(ctx):
             tool_path(name = "llvm-profdata", path = "bin/llvm-profdata"),
         ],
         features = features,
-        action_configs = parse_headers_action_configs,
+        action_configs = parse_headers_action_configs + ([] if pic else _no_shared_library_action_configs()),
         artifact_name_patterns = _WINDOWS_ARTIFACT_NAMES if targets_windows else [],
     )
 
@@ -703,6 +762,10 @@ cc_toolchain_config = rule(
         # Whether the compiler takes --embed-dir.
         "supports_embed_dir": attr.bool(mandatory = True),
         "supports_header_parsing": attr.bool(mandatory = True),
+        # mkConfig's relocationModel.
+        "relocation_model": attr.string(mandatory = True, values = ["pde", "pic", "pie"]),
+        # Whether executables link statically; toolchain.nix leaves "pie"'s -static out.
+        "links_statically": attr.bool(mandatory = True),
     },
     provides = [CcToolchainConfigInfo],
 )

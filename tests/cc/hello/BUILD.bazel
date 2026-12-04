@@ -10,6 +10,7 @@ cc_library(
 cc_binary(
     name = "hello",
     srcs = ["main.cc"],
+    visibility = ["//:__pkg__"],
     deps = [":greeting"],
 )
 

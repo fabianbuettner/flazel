@@ -1,0 +1,21 @@
+load("@rules_cc//cc:defs.bzl", "cc_library")
+
+# Each compiles only under one relocation model, which mkConfig's relocationModel
+# selects; built only by the relocation checks.
+cc_library(
+    name = "pie",
+    srcs = [
+        "pie.c",
+        "pie.cc",
+    ],
+    tags = ["manual"],
+)
+
+cc_library(
+    name = "pde",
+    srcs = [
+        "pde.c",
+        "pde.cc",
+    ],
+    tags = ["manual"],
+)

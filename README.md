@@ -836,6 +836,29 @@ interposed, and GCC may inline them. Opt out with
 `--features=-supports_pic` (no PIC objects at all) or
 `--copt=-fsemantic-interposition` (interposable calls again).
 
+`mkConfig`'s `relocationModel` picks how code is relocated. `"pic"`, the
+default, is the setup above. `"pie"` and `"pde"` are for projects that build no
+shared libraries: no source compiles PIC, and on ELF every C and C++ compile and
+executable link passes `-fPIE` and `-pie`, or `-fno-pie` and `-no-pie`, whatever
+the compiler defaults to, exec tools included (which `--features` does not reach
+and `--host_features` does). A static toolchain links `"pie"` executables as
+`-static-pie`; a runtime with absolute relocations makes that link fail loudly.
+Under `"pie"` on ELF, analysis refuses a driver `-static` or `--static` in
+`target.linkFlags`; it cannot see one passed through `linkopts` or
+`fully_static_link`, which on a dynamic toolchain overrides `"pie"` into a
+static non-PIE executable under either driver and, with GCC on a static
+toolchain, breaks `-static-pie`. Bare metal refuses `"pie"`: no startup code
+would relocate the executable. Under both
+models, as a rule on every target, flazel refuses shared libraries: both
+shared-library link actions, `c++-link-dynamic-library` being the one
+`cc_shared_library` and `cc_binary(linkshared = True)` use, fail with a message
+naming the model, and `--force_pic` fails analysis. No linker reliably refuses
+non-PIC objects in a shared library: on aarch64, bfd silently mis-addresses
+local-exec thread-locals and lld silently diverges on copy-relocated data. So the
+guard cannot let rustc's PIC links through either, and a project with rules_rust
+proc-macros or cdylibs keeps `"pic"`. Windows has no relocation model and gets
+no flag. Mach-O refuses `"pde"`, since every executable there is PIE.
+
 `bind_now` turns the RELRO every supported linker already applies into full
 RELRO. A consumer wants it here rather than as `--linkopt=-Wl,-z,now`, which
 mingw-w64's linker rejects and which Bazel cannot drop for one platform.

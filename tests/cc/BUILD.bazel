@@ -40,6 +40,14 @@ genrule(
     tools = [":probe"],
 )
 
+# A C++ executable built for the exec platform.
+genrule(
+    name = "hello_exec",
+    outs = ["hello_exec.txt"],
+    cmd = "$(execpath //hello:hello) > $@",
+    tools = ["//hello"],
+)
+
 # A hand-written platform selecting a toolchain by inheriting its platform.
 platform(
     name = "inherits_clang",

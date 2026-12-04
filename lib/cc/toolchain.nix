@@ -83,6 +83,9 @@
   target ? { },
   # Mapping of bazel repo name -> nixpkgs package
   nixpkgsLibs ? { },
+  # "pic": PIC objects, for projects that build shared libraries; "pie" or
+  # "pde": executables only, and a shared library link fails (README.md).
+  relocationModel ? "pic",
 }:
 let
   inherit (import ../core/constants.nix) generatedBuild;
@@ -290,7 +293,7 @@ let
       ''
     else if effectiveStatic then
       ''
-        ${fuseLinkerFlag}"-static",
+        ${fuseLinkerFlag}${pkgs.lib.optionalString (checkedRelocationModel != "pie") ''"-static",''}
         "-L@DEPS@/gcc-lib/lib/gcc/${targetTriple}/${gccVersion}",
         "-L@DEPS@/gcc-lib/lib",
         "-L@DEPS@/libc/lib",
@@ -457,6 +460,29 @@ let
     esac
   '';
 
+  objectFormat = platform.objectFormat targetOs;
+  checkedRelocationModel =
+    if
+      !builtins.elem relocationModel [
+        "pic"
+        "pie"
+        "pde"
+      ]
+    then
+      throw "flazel: relocationModel is ${builtins.toJSON relocationModel}; it must be \"pic\", \"pie\" or \"pde\""
+    else if relocationModel == "pie" && isBaremetal then
+      throw "flazel: relocationModel = \"pie\" is impossible on bare metal: no startup code relocates a bare-metal executable. Use \"pde\" or \"pic\"."
+    else if relocationModel == "pde" && objectFormat == "macho" then
+      throw "flazel: relocationModel = \"pde\" is impossible on Mach-O, whose executables are always PIE. Use \"pie\" or \"pic\"."
+    else
+      relocationModel;
+
+  # The shared library links' tool under "pie" and "pde".
+  noSharedLibraries = pkgs.writeShellScript "no_shared_libraries" ''
+    echo 'flazel: this toolchain links no shared libraries: they need PIC objects, and its mkConfig sets relocationModel = "${checkedRelocationModel}"' >&2
+    exit 1
+  '';
+
   ccToolchainBinaries = pkgs.runCommand "cc-toolchain-bin" { } (
     if isClang then
       ''
@@ -614,7 +640,7 @@ let
         cxx_standard = "${cxxStandard}",
         c_standard = "${cStandard}",
         freestanding = ${if freestanding then "True" else "False"},
-        object_format = "${platform.objectFormat targetOs}",
+        object_format = "${objectFormat}",
         loads_shared_objects = ${starlarkBool (platform.loadsSharedObjects targetOs)},
         is_clang = ${if isClang then "True" else "False"},
         lto_flag = "${if isClang then "-flto=thin" else "-flto=auto"}",
@@ -623,6 +649,8 @@ let
         }],
         supports_embed_dir = ${starlarkBool supportsEmbedDir},
         supports_header_parsing = ${starlarkBool supportsHeaderParsing},
+        relocation_model = "${checkedRelocationModel}",
+        links_statically = ${starlarkBool effectiveStatic},
     )
 
     cc_toolchain(
@@ -690,6 +718,9 @@ let
     ${pkgs.lib.optionalString isClang "cp ${systemModuleMap} $out/module.modulemap"}
     cp -r ${ccToolchainBinaries}/bin/* $out/bin/
     ln -s ${parseHeaders} $out/bin/parse_headers
+    ${pkgs.lib.optionalString (
+      checkedRelocationModel != "pic"
+    ) "ln -s ${noSharedLibraries} $out/bin/no_shared_libraries"}
   '';
 
   # Toolchain dependencies - conditionally include libc
@@ -739,6 +770,7 @@ in
     ;
   # Export effectiveStatic as 'static' so consumers see the resolved value
   static = effectiveStatic;
+  relocationModel = checkedRelocationModel;
   gcc = effectiveGcc;
   target = effectiveTarget;
 }

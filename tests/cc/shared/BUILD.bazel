@@ -7,3 +7,11 @@ cc_binary(
     dynamic_deps = ["//shared/printer:printer_shared"],
     deps = ["//shared/printer"],
 )
+
+# A linkshared cc_binary holding the same library.
+cc_binary(
+    name = "libprinter_linkshared.so",
+    srcs = ["linkshared.cc"],
+    linkshared = True,
+    deps = ["//shared/printer"],
+)
