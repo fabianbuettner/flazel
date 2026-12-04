@@ -1,0 +1,33 @@
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
+
+# #embed names a source file and a generated one by workspace path, from C++ and
+# C; the toolchain's embed_dirs feature finds both. asm_marker.S is preprocessed
+# assembly, whose compile must not get --embed-dir.
+genrule(
+    name = "generated",
+    outs = ["generated.bin"],
+    cmd = "printf 'flazel generated' > $@",
+)
+
+cc_library(
+    name = "c_part",
+    srcs = [
+        "asm_marker.S",
+        "c_part.c",
+    ],
+    hdrs = ["c_part.h"],
+    additional_compiler_inputs = [":generated"],
+)
+
+# Bazel 7's native cc_binary has no additional_compiler_inputs.
+cc_library(
+    name = "main",
+    srcs = ["embed.cc"],
+    additional_compiler_inputs = ["source.txt"],
+    deps = [":c_part"],
+)
+
+cc_binary(
+    name = "embed",
+    deps = [":main"],
+)

@@ -34,6 +34,13 @@ _COMPILE_ACTIONS = [
     ACTION_NAMES.assemble,
     ACTION_NAMES.preprocess_assemble,
 ]
+
+# Not assembly: clang's integrated assembler rejects --embed-dir.
+_EMBED_DIR_ACTIONS = [
+    ACTION_NAMES.c_compile,
+    ACTION_NAMES.cpp_compile,
+    ACTION_NAMES.cpp_header_parsing,
+]
 _CXX_ACTIONS = [
     ACTION_NAMES.cpp_compile,
     ACTION_NAMES.cpp_header_parsing,
@@ -330,6 +337,23 @@ def _parse_headers(ctx):
     ]
     return action_configs, features
 
+# #embed searches where a quoted #include does; README.md, embed_dirs, says why.
+def _embed_dir_features(supported):
+    if not supported:
+        return []
+    return [feature(
+        name = "embed_dirs",
+        enabled = True,
+        flag_sets = [flag_set(
+            actions = _EMBED_DIR_ACTIONS,
+            flag_groups = [flag_group(
+                flags = ["--embed-dir=%{quote_include_paths}"],
+                iterate_over = "quote_include_paths",
+                expand_if_available = "quote_include_paths",
+            )],
+        )],
+    )]
+
 # @DEPS@ in flags is the deps repo's execroot path, known only here under
 # bzlmod.
 def _with_deps_root(ctx, flags):
@@ -620,7 +644,7 @@ def _impl(ctx):
                 with_features = [with_feature_set(features = ["dbg"])],
             )],
         ),
-    ] + (_windows_features() if targets_windows else _pic_features(ctx.attr.object_format == "elf")) + (_elf_features(ctx.attr.loads_shared_objects) if ctx.attr.object_format == "elf" else []) + (_clang_features() if ctx.attr.is_clang else []) + (_mingw_gcc_features(ctx.attr.target_cpu) if ctx.attr.compiler == "mingw-gcc" else []) + parse_headers_features
+    ] + (_windows_features() if targets_windows else _pic_features(ctx.attr.object_format == "elf")) + (_elf_features(ctx.attr.loads_shared_objects) if ctx.attr.object_format == "elf" else []) + (_clang_features() if ctx.attr.is_clang else []) + (_mingw_gcc_features(ctx.attr.target_cpu) if ctx.attr.compiler == "mingw-gcc" else []) + parse_headers_features + _embed_dir_features(ctx.attr.supports_embed_dir)
 
     return cc_common.create_cc_toolchain_config_info(
         ctx = ctx,
@@ -676,6 +700,8 @@ cc_toolchain_config = rule(
         "target_cpu": attr.string(mandatory = True),
         "target_libc": attr.string(mandatory = True),
         "target_system_name": attr.string(mandatory = True),
+        # Whether the compiler takes --embed-dir.
+        "supports_embed_dir": attr.bool(mandatory = True),
         "supports_header_parsing": attr.bool(mandatory = True),
     },
     provides = [CcToolchainConfigInfo],

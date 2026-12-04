@@ -824,6 +824,7 @@ Bazel `--features=` flags wired to compiler/linker options.
 | `unaligned_vector_moves` | `-Wa,-muse-unaligned-vector-move` | 64-bit Windows with GCC (mingw-w64), C and C++ compiles and links |
 | `assume_4_byte_aligned_stack` | `-mincoming-stack-boundary=2` | 32-bit Windows with GCC (mingw-w64), C and C++ compiles and links |
 | `big_objects` | `-Wa,-mbig-obj` | Windows with GCC (mingw-w64), C and C++ compiles (not under `lto`) and links |
+| `embed_dirs` | `--embed-dir=` for each `-iquote` root | GCC 15 or clang 19 and later, C and C++ compiles and header parsing (not assembly) |
 
 Outside Windows, objects are PIC and each source compiles once in every mode:
 `prefer_pic_for_opt_binaries` links the PIC objects into `-c opt` executables
@@ -892,6 +893,20 @@ which link with lld, need no flag: clang keeps classic COFF past 32767
 sections, which lld reads and GNU ld does not, and switches to bigobj past
 the 65279 sections classic COFF can number, the rest of the 16-bit range
 being reserved.
+
+`embed_dirs` has `#embed` search where a quoted `#include` does: Bazel's
+`-iquote` roots, which are the workspace, each external repository, and their
+`bazel-out/<config>/bin` twins. `#embed <pkg/data.bin>` in a source then names a
+source or generated file by its workspace path; list the file in that target's
+`additional_compiler_inputs`. Use the angle form: clang looks a quoted `#embed`
+up beside the includer first, after resolving its symlinks, so in the sandbox it
+reads from the shared execroot, files no rule declared included, and writes that
+absolute path into the `.d` file, which then names one machine's output base.
+Clang warns `-Wc23-extensions` on every `#embed` in C++ and in C before C23, and
+GCC does under `-Wpedantic` (`-Wc++26-extensions` in C++); a target that uses
+`#embed` under `-Werror` turns the warning off itself. GCC before 15 and clang
+before 19 reject `--embed-dir`; their toolchains do not define the feature.
+Assembly compiles go without it, since clang's integrated assembler rejects it.
 
 ### Opt-in
 

@@ -1823,6 +1823,101 @@
           })
         ) stdcxxexpFamilies;
 
+        # From C++ and C, #embed finds a source file and a generated one by workspace
+        # path through embed_dirs: the program runs, a .d names each relative to the
+        # execroot, the assembly compile passes no --embed-dir and the header parse
+        # does, clang warns -Wc23-extensions and GCC by default does not, and without
+        # the feature an #embed fails.
+        mkEmbedCheck =
+          {
+            name,
+            family,
+            variant,
+          }:
+          let
+            f = stdcxxexpFamilies.${family};
+            exe = if f.windows then ".exe" else "";
+          in
+          mkShellCheck {
+            inherit name variant;
+            shell.toolchains.default = f.cfg;
+            script = ''
+              p=(--platforms=@local_config_cc_default//:platform)
+              if bazel build "''${p[@]}" //embed:embed 2>$TMPDIR/build.err; then
+                got=$(${f.runner} ./bazel-bin/embed/embed${exe} | tr -d '\r') || fail "embed failed"
+                echo "embed: $got"
+                [ "$got" = "flazel embed ok" ] || fail "embed printed $got"
+              else
+                cat $TMPDIR/build.err >&2
+                fail "could not build //embed:embed"
+              fi
+              deps=$(find "$(bazel info "''${p[@]}" output_path)" -path '*/bin/embed/_objs/*' -name '*.d' -exec cat {} +)
+              grep -q -E '(^| )embed/source\.txt( |$)' <<<"$deps" || fail "no .d names embed/source.txt"
+              grep -q -E '(^| )bazel-out/[^ ]+/bin/embed/generated\.bin( |$)' <<<"$deps" \
+                || fail "no .d names bazel-out/.../embed/generated.bin"
+              absolute=$(tr ' ' '\n' <<<"$deps" | grep '^/' | grep -v '^/nix/store/' || true)
+              [ -z "$absolute" ] || fail "a .d names an absolute path: $absolute"
+              compiles=$(bazel aquery "''${p[@]}" 'mnemonic("CppCompile", //embed:all)' --output=jsonproto \
+                | jq -r '(.actions // [])[].arguments | join(" ")')
+              for src in embed/c_part.c embed/embed.cc; do
+                grep -- " -c $src " <<<"$compiles" | grep -q -- ' --embed-dir=\. ' \
+                  || fail "the compile of $src lacks --embed-dir=."
+              done
+              ${
+                if family == "clang" then
+                  ''
+                    grep -q -- '-Wc23-extensions' $TMPDIR/build.err || { cat $TMPDIR/build.err >&2; fail "clang did not warn -Wc23-extensions"; }
+                  ''
+                else
+                  ''
+                    if grep -q -- '#embed' $TMPDIR/build.err; then fail "GCC warned about #embed by default"; fi
+                  ''
+              }
+              parses=$(bazel aquery "''${p[@]}" --features=parse_headers --process_headers_in_dependencies \
+                'mnemonic("CppCompile", //embed:c_part)' --output=jsonproto \
+                | jq -r '(.actions // [])[].arguments | join(" ")' | grep -- ' -fsyntax-only ' || true)
+              [ -n "$parses" ] || fail "no header parse of //embed:c_part"
+              if grep -v -q -- ' --embed-dir=\. ' <<<"$parses"; then fail "a header parse lacks --embed-dir=."; fi
+              asm=$(grep -- ' -c embed/asm_marker\.S ' <<<"$compiles" || true)
+              [ -n "$asm" ] || fail "no compile of embed/asm_marker.S"
+              if grep -q -- '--embed-dir' <<<"$asm"; then fail "the assembly compile passes --embed-dir"; fi
+              if bazel build "''${p[@]}" --features=-embed_dirs //embed:embed 2>$TMPDIR/control.err; then
+                fail "//embed:embed built without embed_dirs"
+              elif ! grep -q -e 'source\.txt' -e 'generated\.bin' $TMPDIR/control.err; then
+                cat $TMPDIR/control.err >&2
+                fail "without embed_dirs the build failed for another reason"
+              fi
+            '';
+          };
+        embedChecks = pkgs.lib.mapAttrs' (
+          family: _:
+          pkgs.lib.nameValuePair "embed-${family}" (mkEmbedCheck {
+            name = "embed-${family}";
+            inherit family;
+            variant = variants.default;
+          })
+        ) stdcxxexpFamilies;
+
+        # GCC 14 rejects --embed-dir, so its toolchain has no embed_dirs and no
+        # compile passes one.
+        gcc14NoEmbedDir = mkShellCheck {
+          name = "gcc14-no-embed-dir";
+          variant = variants.default;
+          shell.toolchains.default = flazel.lib.cc.mkConfig {
+            inherit pkgs;
+            gcc = pkgs.gcc14;
+          };
+          script = ''
+            bazel query --output=build @local_config_cc_default//:local_config_cc_toolchain_config \
+              | grep -q 'supports_embed_dir = False' || fail "the GCC 14 toolchain declares --embed-dir"
+            compiles=$(bazel aquery 'mnemonic("CppCompile", //hello/...)' --output=jsonproto \
+              | jq -r '(.actions // [])[].arguments | join(" ")')
+            [ -n "$compiles" ] || fail "no CppCompile of //hello/..."
+            if grep -q -- '--embed-dir' <<<"$compiles"; then fail "a GCC 14 compile passes --embed-dir"; fi
+            bazel build //hello:hello || fail "GCC 14 could not build //hello:hello"
+          '';
+        };
+
         # C compiles and C header parses get none of warnings_pedantic's C++-only
         # flags, which GCC's cc1 rejects for C; C++ ones get all of them.
         pedanticWarnings = mkShellCheck {
@@ -2113,7 +2208,7 @@
             inherit variant;
           };
         }) otherVariants;
-        generatedChecks = versionedChecks // stdcxxexpChecks // stdatomicChecks // picChecks;
+        generatedChecks = versionedChecks // stdcxxexpChecks // stdatomicChecks // picChecks // embedChecks;
       in
       {
         # nix flake check builds all; nix build .#checks.<system>.clang runs one.
@@ -2381,6 +2476,7 @@
           big-objects-mingw64 = bigObjectsMingw64;
           big-objects-mingw32 = bigObjectsMingw32;
           pedantic-warnings = pedanticWarnings;
+          gcc14-no-embed-dir = gcc14NoEmbedDir;
           compiler-id = compilerId;
           compiler-id-mingw64 = compilerIdMingw64;
           compiler-id-mingw32 = compilerIdMingw32;

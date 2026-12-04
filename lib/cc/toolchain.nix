@@ -426,6 +426,12 @@ let
   # GCC reports `#pragma once` in the parsed header instead, which only GCC 15
   # can silence, so earlier GCC does not offer parse_headers at all.
   supportsHeaderParsing = isClang || pkgs.lib.versionAtLeast gccVersion "15";
+  # --embed-dir came with #embed, in GCC 15 and clang 19; earlier ones reject it.
+  supportsEmbedDir =
+    if isClang then
+      pkgs.lib.versionAtLeast clangUnwrapped.version "19"
+    else
+      pkgs.lib.versionAtLeast gccVersion "15";
   starlarkBool = b: if b then "True" else "False";
   moduleMapAttr = pkgs.lib.optionalString isClang "\n    module_map = \":module.modulemap\",";
   parseHeadersFlags =
@@ -615,6 +621,7 @@ let
         parse_headers_flags = [${
           pkgs.lib.concatMapStringsSep ", " (flag: "\"${flag}\"") parseHeadersFlags
         }],
+        supports_embed_dir = ${starlarkBool supportsEmbedDir},
         supports_header_parsing = ${starlarkBool supportsHeaderParsing},
     )
 
