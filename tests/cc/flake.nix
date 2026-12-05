@@ -2267,6 +2267,50 @@
           }
         );
 
+        # A clang toolchain's drivers exist and compile for its target, natively and from
+        # a cross wrapper; a wrapper for another target fails evaluation.
+        clangDrivers =
+          let
+            armv7l = pkgs.pkgsCross.armv7l-hf-multiplatform;
+            armv7lClang =
+              clang:
+              flazel.lib.cc.mkConfig {
+                inherit pkgs clang;
+                compiler = "clang";
+                gcc = armv7l.buildPackages.gcc;
+                target = {
+                  triple = armv7l.stdenv.hostPlatform.config;
+                  cpu = "arm";
+                  libc = armv7l.stdenv.cc.libc;
+                  libcName = "glibc";
+                };
+              };
+            toolchains = {
+              native = clangCfg;
+              armv7l = armv7lClang armv7l.buildPackages.clang;
+            };
+            evaluates = cfg: (builtins.tryEval cfg.bazelNixDeps.drvPath).success;
+          in
+          assert evaluates toolchains.armv7l;
+          assert !evaluates (armv7lClang pkgs.clang);
+          pkgs.runCommand "flazel-cc-clang-drivers" { } ''
+            failed=0
+            fail() { echo "FAIL: $*" >&2; failed=1; }
+            ${pkgs.lib.concatStrings (
+              pkgs.lib.mapAttrsToList (name: cfg: ''
+                bin=${cfg.bazelNixDeps}/toolchains/default/cc/bin
+                for tool in gcc g++ cpp; do
+                  [ -e "$bin/$tool" ] || fail "${name}'s $bin/$tool does not resolve"
+                done
+                machine=$("$bin/gcc" -dumpmachine) || fail "${name}'s bin/gcc -dumpmachine failed"
+                echo "${name}: bin/gcc -dumpmachine: $machine"
+                [ "$machine" = ${cfg.target.triple} ] \
+                  || fail "${name}'s bin/gcc compiles for $machine, not ${cfg.target.triple}"
+              '') toolchains
+            )}
+            [ "$failed" = 0 ] && echo ok > $out
+          '';
+
         # GCC 14 rejects --embed-dir, so its toolchain has no embed_dirs and no
         # compile passes one.
         gcc14NoEmbedDir = mkShellCheck {
@@ -2853,6 +2897,7 @@
           big-objects-mingw32 = bigObjectsMingw32;
           pedantic-warnings = pedanticWarnings;
           gcc14-no-embed-dir = gcc14NoEmbedDir;
+          clang-drivers = clangDrivers;
           embed-quoted-clang = embedQuotedChecks.clang;
           embed-quoted-gcc = embedQuotedChecks.gcc;
           foreign-dependency-file = foreignDependencyFile;

@@ -380,9 +380,24 @@ let
   execCpuConstraint = platform.cpuConstraint pkgs.stdenv.buildPlatform.parsed.cpu.name;
   execOsConstraint = platform.osConstraint pkgs.stdenv.buildPlatform.parsed.kernel.name;
 
+  # Whether the target has the build machine's CPU and OS.
+  targetsBuildMachine = cpuConstraint == execCpuConstraint && osConstraint == execOsConstraint;
   # Whether it can build for the build machine, and so build exec tools.
-  targetsBuildPlatform =
-    cpuConstraint == execCpuConstraint && osConstraint == execOsConstraint && !freestanding;
+  targetsBuildPlatform = targetsBuildMachine && !freestanding;
+
+  # A clang wrapper names its drivers with its target prefix, empty for the build
+  # machine; flazel passes no --target, so the wrapper must be the target's.
+  clangPrefix = toolchainClang.targetPrefix;
+  clangDriver =
+    name:
+    if clangPrefix == "${targetTriple}-" || (clangPrefix == "" && targetsBuildMachine) then
+      "${toolchainClang}/bin/${clangPrefix}${name}"
+    else
+      throw (
+        "flazel: clang ${toolchainClang.name} has targetPrefix \"${clangPrefix}\", "
+        + "which does not compile for this toolchain's target ${targetTriple}; "
+        + "pass a clang wrapper for that target, such as a pkgsCross set's buildPackages.clang."
+      );
 
   # Generate Bazel repos for each nixpkgs library
   nixpkgsRepos = builtins.mapAttrs (
@@ -516,9 +531,9 @@ let
           else ln -s "${pkgs.coreutils}/bin/false" "$out/bin/$2"; fi
         }
 
-        ln -s ${toolchainClang}/bin/clang $out/bin/gcc
-        ln -s ${toolchainClang}/bin/clang++ $out/bin/g++
-        ln -s ${toolchainClang}/bin/clang-cpp $out/bin/cpp
+        ln -s ${clangDriver "clang"} $out/bin/gcc
+        ln -s ${clangDriver "clang++"} $out/bin/g++
+        ln -s ${clangDriver "cpp"} $out/bin/cpp
         ln -s ${effectiveLlvmBintools}/bin/ar $out/bin/ar
         ln -s ${effectiveLlvmBintools}/bin/llvm-nm $out/bin/nm
         ln -s ${effectiveLlvmBintools}/bin/llvm-objdump $out/bin/objdump
