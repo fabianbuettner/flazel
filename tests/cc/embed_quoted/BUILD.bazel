@@ -1,0 +1,33 @@
+load("@rules_cc//cc:defs.bzl", "cc_library")
+
+# Built only by the embed-quoted checks: under clang each dependency file names
+# an absolute path outside the store, which the toolchain refuses. The source
+# file's lands in the workspace, which Bazel refuses too; the generated one's in
+# the execroot, which Bazel would accept and cache.
+cc_library(
+    name = "quoted",
+    srcs = ["quoted.cc"],
+    additional_compiler_inputs = ["data.bin"],
+    tags = ["manual"],
+)
+
+genrule(
+    name = "generated_src",
+    srcs = [
+        "data.bin",
+        "quoted.cc",
+    ],
+    outs = [
+        "generated/data.bin",
+        "generated/quoted.cc",
+    ],
+    cmd = "cp $(execpath data.bin) $(execpath generated/data.bin) && cp $(execpath quoted.cc) $(execpath generated/quoted.cc)",
+    tags = ["manual"],
+)
+
+cc_library(
+    name = "generated",
+    srcs = ["generated/quoted.cc"],
+    additional_compiler_inputs = ["generated/data.bin"],
+    tags = ["manual"],
+)

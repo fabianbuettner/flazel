@@ -440,26 +440,6 @@ let
   parseHeadersFlags =
     if isClang then [ "-Wno-unused-command-line-argument" ] else [ "-Wno-pragma-once-outside-header" ];
 
-  # The cpp_header_parsing tool, as rules_cc's cc_wrapper.sh: the compiler
-  # writes no output under -fsyntax-only, and Bazel wants the .h.processed.
-  parseHeaders = pkgs.writeShellScript "parse_headers" ''
-    out=
-    next=
-    scan() {
-      if [ -n "$next" ]; then out=$1; next=; elif [ "$1" = -o ]; then next=1; fi
-    }
-    for arg in "$@"; do
-      case $arg in
-        @*) while IFS= read -r opt; do scan "$opt"; done <"''${arg#@}" ;;
-        *) scan "$arg" ;;
-      esac
-    done
-    "$(dirname "$0")/gcc" "$@" || exit
-    case $out in
-      *.h.processed) : >"$out" ;;
-    esac
-  '';
-
   objectFormat = platform.objectFormat targetOs;
   checkedRelocationModel =
     if
@@ -476,6 +456,49 @@ let
       throw "flazel: relocationModel = \"pde\" is impossible on Mach-O, whose executables are always PIE. Use \"pie\" or \"pic\"."
     else
       relocationModel;
+
+  # bin/gcc_checked, the compile and header-parse tool; links run bin/gcc. A header
+  # parse gets the .h.processed that -fsyntax-only does not write, as rules_cc's
+  # cc_wrapper.sh. A Bazel dependency file (under bazel-out/) naming an absolute
+  # path outside the store fails the compile (README.md, embed_dirs). Builtins
+  # only: this runs on every compile.
+  checkedCompile = pkgs.writeShellScript "gcc_checked" ''
+    out= dep_file= next=
+    for arg in "$@"; do
+      case $next in
+        o) out=$arg next= ;;
+        MF) dep_file=$arg next= ;;
+        *)
+          case $arg in
+            -o) next=o ;;
+            -MF) next=MF ;;
+            -MF?*) dep_file=''${arg#-MF} ;;
+          esac
+          ;;
+      esac
+    done
+    "''${0%/*}/gcc" "$@" || exit
+    case $out in *.h.processed) : >"$out" ;; esac
+    case $dep_file in bazel-out/*) ;; *) exit 0 ;; esac
+    store=${builtins.storeDir}/
+    read -r -d "" deps <"$dep_file"
+    # An escaped space joins a path's words. A store path climbing out through ..
+    # is not caught.
+    deps=''${deps//\\ /$'\x1f'}
+    stripped=''${deps//"$store"/}
+    [[ $stripped =~ (^|[[:space:]])/ ]] || exit 0
+    set -f
+    for path in $deps; do
+      case $path in
+        "$store"*) ;;
+        /*)
+          path=''${path%:}
+          echo "flazel: $dep_file names ''${path//$'\x1f'/\\ }, an absolute path outside ${builtins.storeDir}; the usual cause is a quoted #embed under clang: use #embed <pkg/file>." >&2
+          exit 1
+          ;;
+      esac
+    done
+  '';
 
   # The shared library links' tool under "pie" and "pde".
   noSharedLibraries = pkgs.writeShellScript "no_shared_libraries" ''
@@ -717,7 +740,7 @@ let
     cp ${ccToolchainConfigBzl} $out/cc_toolchain_config.bzl
     ${pkgs.lib.optionalString isClang "cp ${systemModuleMap} $out/module.modulemap"}
     cp -r ${ccToolchainBinaries}/bin/* $out/bin/
-    ln -s ${parseHeaders} $out/bin/parse_headers
+    ln -s ${checkedCompile} $out/bin/gcc_checked
     ${pkgs.lib.optionalString (
       checkedRelocationModel != "pic"
     ) "ln -s ${noSharedLibraries} $out/bin/no_shared_libraries"}

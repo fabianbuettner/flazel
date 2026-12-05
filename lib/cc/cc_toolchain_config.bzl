@@ -353,6 +353,37 @@ def _no_shared_library_action_configs():
         for name in [ACTION_NAMES.cpp_link_dynamic_library, ACTION_NAMES.cpp_link_nodeps_dynamic_library]
     ]
 
+# The legacy action configs' own implies, which an action_config replacing one
+# must repeat.
+_COMPILE_ACTION_IMPLIES = [
+    "legacy_compile_flags",
+    "user_compile_flags",
+    "sysroot",
+    "unfiltered_compile_flags",
+    "compiler_input_flags",
+    "compiler_output_flags",
+]
+
+# The compiles that write a Bazel dependency file run bin/gcc_checked
+# (toolchain.nix), which refuses one naming an absolute path outside the store.
+# Links and every other action keep the raw compiler.
+def _checked_compile_action_configs():
+    return [
+        action_config(
+            action_name = name,
+            enabled = True,
+            tools = [tool(path = "bin/gcc_checked")],
+            implies = _COMPILE_ACTION_IMPLIES,
+        )
+        for name in [
+            ACTION_NAMES.c_compile,
+            ACTION_NAMES.cpp_compile,
+            ACTION_NAMES.assemble,
+            ACTION_NAMES.preprocess_assemble,
+            ACTION_NAMES.cpp_module_compile,
+        ]
+    ]
+
 # As rules_cc's parse_headers_support: a wrapper creates the .h.processed
 # that the compiler does not write under -fsyntax-only, and parse_headers_as_c
 # parses a target's headers as C.
@@ -362,7 +393,7 @@ def _parse_headers(ctx):
     flags = ["-fsyntax-only"] + ctx.attr.parse_headers_flags
     action_configs = [action_config(
         action_name = ACTION_NAMES.cpp_header_parsing,
-        tools = [tool(path = "bin/parse_headers")],
+        tools = [tool(path = "bin/gcc_checked")],
         flag_sets = [
             flag_set(
                 flag_groups = [flag_group(flags = ["-xc++-header"] + flags)],
@@ -373,14 +404,7 @@ def _parse_headers(ctx):
                 with_features = [with_feature_set(features = ["parse_headers_as_c"])],
             ),
         ],
-        implies = [
-            "legacy_compile_flags",
-            "user_compile_flags",
-            "sysroot",
-            "unfiltered_compile_flags",
-            "compiler_input_flags",
-            "compiler_output_flags",
-        ],
+        implies = _COMPILE_ACTION_IMPLIES,
     )]
     features = [
         feature(name = "parse_headers"),
@@ -731,7 +755,7 @@ def _impl(ctx):
             tool_path(name = "llvm-profdata", path = "bin/llvm-profdata"),
         ],
         features = features,
-        action_configs = parse_headers_action_configs + ([] if pic else _no_shared_library_action_configs()),
+        action_configs = _checked_compile_action_configs() + parse_headers_action_configs + ([] if pic else _no_shared_library_action_configs()),
         artifact_name_patterns = _WINDOWS_ARTIFACT_NAMES if targets_windows else [],
     )
 

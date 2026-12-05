@@ -377,13 +377,13 @@
                 echo "FAIL: $*" >&2
                 failed=1
               }
-              # Compiler repos of the actions aquery lists; $1: exec or target.
+              # Compile tools of the CppCompile actions aquery lists; $1: exec or target.
               compilers() {
                 local want=$1
                 shift
                 bazel aquery "$@" --output=text \
                   | awk -v RS= -v want="$want" '(want == "exec") == /Configuration: [^\n]*-exec/' \
-                  | { grep -o 'local_config_cc_[a-z0-9_]*/bin/gcc' || true; } | sort -u | tr '\n' ' '
+                  | { grep -o 'local_config_cc_[a-z0-9_]*/bin/gcc_checked' || true; } | sort -u | tr '\n' ' '
               }
               # Repeats the link of $3, under the bazel flags after it, into $1
               # without the flag $2 (none if empty); its errors go to link.err.
@@ -448,8 +448,8 @@
                   linked=none
                 fi
                 echo "platform ''${platform:-<none>}: compiler $used-> $got, links $inputs-> zlib $linked; exec tool compiler $exec-> $tool"
-                [ "$used" = "local_config_cc_$tc/bin/gcc " ] || fail "compiled by $used, want local_config_cc_$tc"
-                [ "$exec" = "local_config_cc_${execToolchain}/bin/gcc " ] \
+                [ "$used" = "local_config_cc_$tc/bin/gcc_checked " ] || fail "compiled by $used, want local_config_cc_$tc"
+                [ "$exec" = "local_config_cc_${execToolchain}/bin/gcc_checked " ] \
                   || fail "exec tool compiled by $exec, want local_config_cc_${execToolchain}"
                 [ "$got" = "$want" ] || fail "probe says $got, want $want"
                 [ "$tool" = "${probeIdentity.${execToolchain}}" ] \
@@ -552,9 +552,9 @@
             tool=$(cat bazel-bin/probe_exec.txt)
             magic=$(head -c2 bazel-bin/hello/hello.exe)
             echo "target compiler $target-> $magic executable; exec tool compiler $exec-> $tool"
-            [ "$target" = "local_config_cc_default/bin/gcc " ] || fail "target compiled by $target"
+            [ "$target" = "local_config_cc_default/bin/gcc_checked " ] || fail "target compiled by $target"
             [ "$magic" = MZ ] || fail "hello.exe is not a Windows executable"
-            [ "$exec" = "local_config_cc_clang/bin/gcc " ] || fail "exec tool compiled by $exec"
+            [ "$exec" = "local_config_cc_clang/bin/gcc_checked " ] || fail "exec tool compiled by $exec"
             [ "$tool" = "${probeIdentity.clang}" ] || fail "exec tool says $tool"
           '';
         };
@@ -1856,6 +1856,13 @@
                 all+=$asm$'\n'
                 bazel build "''${p[@]}" //embed:c_part || fail "could not build //embed:c_part"
               ''}
+              # Every compile, exec tools' included, runs the checked tool; the link the raw compiler.
+              compile_tools=$(grep -o '^[^ ]*' <<<"$all" | sort -u)
+              link_tools=$(actions_of CppLink //hello:hello -c opt | grep -o '^[^ ]*' | sort -u)
+              echo "compile tool: $compile_tools; link tool: $link_tools"
+              [[ $compile_tools != *$'\n'* && $compile_tools == */bin/gcc_checked ]] \
+                || fail "compiles run $compile_tools, not bin/gcc_checked alone"
+              [[ $link_tools != *$'\n'* && $link_tools == */bin/gcc ]] || fail "the link runs $link_tools, not bin/gcc alone"
               for flag in -fPIC -fno-semantic-interposition; do
                 ${
                   if picObjects then
@@ -2162,6 +2169,104 @@
           })
         ) stdcxxexpFamilies;
 
+        # A quoted #embed: clang finds the file through the includer's real path,
+        # outside the sandbox, so the compile fails on its dependency file; GCC
+        # finds it beside the symlink and writes a relative path.
+        mkEmbedQuotedCheck =
+          { name, family }:
+          mkShellCheck {
+            inherit name;
+            variant = variants.default;
+            shell.toolchains.default = stdcxxexpFamilies.${family}.cfg;
+            script = ''
+              for target in quoted generated; do
+                if bazel build //embed_quoted:$target 2>$TMPDIR/build.err; then
+                  ${
+                    if family == "clang" then
+                      ''fail "clang compiled //embed_quoted:$target, whose quoted #embed names a path outside the sandbox"''
+                    else
+                      ''
+                        deps=$(find "$(bazel info output_path)" -path "*/bin/embed_quoted/_objs/$target/*" -name '*.d' -exec cat {} +)
+                        grep -q -E '(^| )(bazel-out/[^ ]+/bin/)?embed_quoted/(generated/)?data\.bin( |$)' <<<"$deps" \
+                          || fail "the .d of //embed_quoted:$target does not name its data.bin by a relative path"
+                        echo "//embed_quoted:$target: GCC wrote a relative path"
+                      ''
+                  }
+                elif refusal=$(grep -m1 -E -- "names [^ ]*/embed_quoted/(generated/)?data\\.bin, an absolute path outside" $TMPDIR/build.err); then
+                  ${
+                    if family == "clang" then
+                      ''echo "//embed_quoted:$target refused: $refusal"''
+                    else
+                      ''fail "GCC's quoted #embed in //embed_quoted:$target was refused: $refusal"''
+                  }
+                else
+                  cat $TMPDIR/build.err >&2
+                  fail "//embed_quoted:$target failed for another reason"
+                fi
+              done
+              # bin/gcc_checked reads no param file: the toolchain has no
+              # compiler_param_file feature, so even a request for one passes none.
+              args=$(bazel aquery --features=compiler_param_file 'mnemonic("CppCompile", //embed_quoted:generated)' --output=jsonproto \
+                | jq -r '(.actions // [])[].arguments | join(" ")')
+              [ -n "$args" ] || fail "no compile of //embed_quoted:generated"
+              if grep -q -- ' @' <<<"$args"; then fail "a compile takes a param file, which bin/gcc_checked does not read"; fi
+            '';
+          };
+        # Only Bazel's own dependency files are checked: a compile outside Bazel, such
+        # as a cargo build script's, may write absolute paths to a .d elsewhere.
+        foreignDependencyFile =
+          let
+            bin = "${gccCfg.bazelNixDeps}/toolchains/default/cc/bin";
+          in
+          pkgs.runCommand "flazel-cc-foreign-dependency-file" { } ''
+            fail() { echo "FAIL: $*" >&2; exit 1; }
+            mkdir work && cd work
+            printf 'int f(void) { return 1; }\n' > $TMPDIR/t.c
+            ${bin}/gcc_checked -c $TMPDIR/t.c -o t.o -MD -MF $TMPDIR/t.d || fail "a .d outside bazel-out/ was refused"
+            grep -q "$TMPDIR/t.c" $TMPDIR/t.d || fail "t.d does not name the absolute source"
+            mkdir -p bazel-out
+            if ${bin}/gcc_checked -c $TMPDIR/t.c -o t.o -MD -MFbazel-out/t.d 2>err; then
+              fail "a bazel-out/ .d naming $TMPDIR/t.c was accepted"
+            fi
+            grep -q "names $TMPDIR/t.c, an absolute path" err || { cat err >&2; fail "refused for another reason"; }
+            # A relative path with an escaped space is one path, not an absolute /b.h.
+            mkdir -p "pkg/a "
+            : > "pkg/a /b.h"
+            printf '#include "pkg/a /b.h"\nint g(void) { return 2; }\n' > s.c
+            ${bin}/gcc_checked -iquote . -c s.c -o s.o -MD -MF bazel-out/s.d 2>err \
+              || { cat err >&2; fail "a relative path with an escaped space was refused"; }
+            grep -q 'pkg/a\\ /b.h' bazel-out/s.d || fail "s.d does not escape the space"
+            # The message names the path as written, store-like infix and all.
+            mkdir -p inc/nix/store/abc
+            : > inc/nix/store/abc/h.h
+            printf '#include <h.h>\nint h(void) { return 3; }\n' > u.c
+            if ${bin}/gcc_checked -I $PWD/inc/nix/store/abc -c u.c -o u.o -MD -MF bazel-out/u.d 2>err; then
+              fail "a .d naming $PWD/inc/nix/store/abc/h.h was accepted"
+            fi
+            grep -q "names $PWD/inc/nix/store/abc/h.h, an absolute path" err || { cat err >&2; fail "the message misnames the path"; }
+            mkdir -p "inc dir"
+            : > "inc dir/v.h"
+            printf '#include <v.h>\nint v(void) { return 4; }\n' > v.c
+            if ${bin}/gcc_checked -I "$PWD/inc dir" -c v.c -o v.o -MD -MF bazel-out/v.d 2>err; then
+              fail "a .d naming $PWD/inc dir/v.h was accepted"
+            fi
+            grep -qF "names $PWD/inc\\ dir/v.h, an absolute path" err || { cat err >&2; fail "the message loses the escaped space"; }
+            # An absolute target is the first token, written with its colon.
+            if ${bin}/gcc_checked -iquote . -c s.c -o w.o -MD -MT $PWD/w.o -MF bazel-out/w.d 2>err; then
+              fail "a .d whose target is $PWD/w.o was accepted"
+            fi
+            grep -qF "names $PWD/w.o, an absolute path" err || { cat err >&2; fail "the message keeps the target's colon"; }
+            echo ok > $out
+          '';
+
+        embedQuotedChecks = pkgs.lib.genAttrs [ "clang" "gcc" ] (
+          family:
+          mkEmbedQuotedCheck {
+            name = "embed-quoted-${family}";
+            inherit family;
+          }
+        );
+
         # GCC 14 rejects --embed-dir, so its toolchain has no embed_dirs and no
         # compile passes one.
         gcc14NoEmbedDir = mkShellCheck {
@@ -2399,7 +2504,7 @@
               [[ $runner =~ ^Execution\ platform:\ @+platforms//host:host$ ]] || fail "the test runs on $runner"
               exec=$(compilers exec $clang 'mnemonic("CppCompile", //:probe_exec + deps(//:probe_exec))')
               echo "exec tool compiler: $exec"
-              [ "$exec" = "local_config_cc_default/bin/gcc " ] || fail "exec tool compiled by $exec"
+              [ "$exec" = "local_config_cc_default/bin/gcc_checked " ] || fail "exec tool compiled by $exec"
             '';
           };
 
@@ -2748,6 +2853,9 @@
           big-objects-mingw32 = bigObjectsMingw32;
           pedantic-warnings = pedanticWarnings;
           gcc14-no-embed-dir = gcc14NoEmbedDir;
+          embed-quoted-clang = embedQuotedChecks.clang;
+          embed-quoted-gcc = embedQuotedChecks.gcc;
+          foreign-dependency-file = foreignDependencyFile;
           relocation-model-eval = relocationModelEval;
           compiler-id = compilerId;
           compiler-id-mingw64 = compilerIdMingw64;

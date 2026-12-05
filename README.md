@@ -930,6 +930,12 @@ GCC does under `-Wpedantic` (`-Wc++26-extensions` in C++); a target that uses
 `#embed` under `-Werror` turns the warning off itself. GCC before 15 and clang
 before 19 reject `--embed-dir`; their toolchains do not define the feature.
 Assembly compiles go without it, since clang's integrated assembler rejects it.
+A compile fails when its Bazel dependency file (`-MF` under `bazel-out/`) names an
+absolute path outside the Nix store: Bazel refuses such a path outside its
+execroot itself, but accepts and caches one inside it, which then fails on any
+other output base. A quoted `#embed` under clang, which finds the file beside
+the includer's real path, is the usual cause (`-MD` alone and `-Wp,-MD`, which
+Bazel never passes, are not checked).
 
 ### Opt-in
 
