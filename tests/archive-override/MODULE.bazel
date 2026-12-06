@@ -11,11 +11,14 @@ local_path_override(
     path = "../..",
 )
 
-# A module already in the graph, taken from an archive instead of the registry:
-# the lockfile records no source for it, so only the manifest makes it offline.
+# A module already in the graph, taken from an archive instead of the registry
+# and patched: the lockfile records no source for it, so only the manifest makes
+# it offline.
 archive_override(
     module_name = "platforms",
     integrity = "sha256-M4TrHDB2JwT7445EAgThFBVAhsj8iowuPihEECjAGag=",
+    patch_strip = 1,
+    patches = ["//:platforms.patch"],
     urls = ["https://github.com/bazelbuild/platforms/releases/download/1.0.0/platforms-1.0.0.tar.gz"],
 )
 

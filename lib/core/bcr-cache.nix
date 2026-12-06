@@ -1,20 +1,14 @@
-# BCR (Bazel Central Registry) caching and non-BCR dependency management
+# BCR (Bazel Central Registry) caching
 #
 # Provides functions to:
 # - Cache the registry files MODULE.bazel.lock records, by the lock's hashes
 # - Seed the offline repo cache with the archives a build downloads
 #   (archives), keyed by sha256
-# - Override non-BCR Bazel *modules* (bazel_dep with no registry entry) via
-#   --override_module in .bazelrc.nix
 #
 # Usage:
 #   caches = flazel.lib.mkBcrCaches {
 #     inherit pkgs;
 #     lockFile = flazel.lib.parseLockFile ./MODULE.bazel.lock;
-#     # Bazel *modules* with no BCR registry entry (bazel_dep name has no version):
-#     nonBcrDeps = [
-#       { name = "foo"; url = "..."; hash = "..."; stripPrefix = "..."; }
-#     ];
 #     # The manifest flazel-lock-archives writes (module archives, patches and
 #     # overlay files, extension and use_repo_rule repos; see
 #     # archive_manifest.py), plus by hand only what no Bazel resolution names.
@@ -22,7 +16,6 @@
 #   };
 #   # caches.bazelRepoCache - content-addressable cache of the registry files
 #   #   and archives
-#   # caches.nonBcrOverrideFlags - .bazelrc.nix --override_module lines
 #
 {
   # Parse a MODULE.bazel.lock file safely
@@ -61,7 +54,6 @@
     {
       pkgs,
       lockFile,
-      nonBcrDeps ? [ ],
       archives,
     }:
     let
@@ -76,32 +68,6 @@
         pkgs.fetchurl {
           inherit (a) urls sha256;
         };
-
-      # Extract a non-BCR module archive into a ready-to-use directory. These are
-      # Bazel modules (they carry their own MODULE.bazel + BUILD files), so no
-      # BUILD injection is needed. Non-module repos (use_repo_rule http_archive)
-      # are handled by archives, not here: see the module header.
-      mkExtractedDep =
-        dep:
-        pkgs.stdenv.mkDerivation {
-          name = "bazel-dep-${dep.name}";
-          src = pkgs.fetchurl {
-            url = dep.url;
-            hash = dep.hash;
-          };
-          sourceRoot = dep.stripPrefix;
-          phases = [
-            "unpackPhase"
-            "installPhase"
-          ];
-          installPhase = "cp -r . $out";
-        };
-
-      # Generate .bazelrc.nix --override_module lines for non-BCR modules.
-      nonBcrOverrideFlags = builtins.concatStringsSep "\n" (
-        # common, not build: see mkBazelrcFooter (bazel mod must see overrides too).
-        map (dep: "common --override_module=${dep.name}=${mkExtractedDep dep}") nonBcrDeps
-      );
 
       # Bazel keys its content-addressable cache by the hex sha256 of the
       # file's bytes and an id marker by the hex sha256 of the download's
@@ -163,6 +129,6 @@
 
     in
     {
-      inherit bazelRepoCache nonBcrOverrideFlags;
+      inherit bazelRepoCache;
     };
 }

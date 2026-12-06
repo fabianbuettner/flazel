@@ -1,0 +1,13 @@
+--- a/BUILD
++++ b/BUILD
+@@ -42,3 +42,10 @@
+     name = "incompatible",
+     constraint_setting = ":incompatible_setting",
+ )
++
++# Added by flazel's archive-override test: exists only if the patch applied.
++genrule(
++    name = "flazel_patched",
++    outs = ["flazel_patched.txt"],
++    cmd = "echo 'flazel patch applied' > $@",
++)

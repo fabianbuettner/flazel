@@ -1,5 +1,5 @@
 {
-  description = "flazel offline build of a module taken from an archive_override";
+  description = "flazel offline build of a module taken from a patched archive_override";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -55,6 +55,10 @@
 
               [ -s bazel-bin/downloads.txt ] || {
                 echo "FAIL: no downloads" >&2
+                exit 1
+              }
+              grep -qx "flazel patch applied" bazel-bin/downloads.txt || {
+                echo "FAIL: the archive_override's patch was not applied" >&2
                 exit 1
               }
 

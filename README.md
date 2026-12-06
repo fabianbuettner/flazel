@@ -39,7 +39,7 @@ One `nix develop` gives you a hermetic compiler, linker and libc. One `bazel bui
 
   On other build platforms it is Bazel unchanged, and dev shells use plain Bazel, relying on the host's `/usr/bin/env`. `env` finds `bash` on the action `PATH` that nixpkgs' Bazel sets to store paths, so a build that forces `--action_env=PATH=/bin:/usr/bin` gets `env: 'bash': No such file or directory`.
 - **Nix perl for rules_perl**: `perl = pkgs.perl` runs `rules_perl` exec tools and the exec `$(PERL)` with it, and host-targeted `rules_perl` targets and their `$(PERL)`. Under a Windows target, `rules_perl` itself breaks the exec `$(PERL)` by turning its `/` into `\`. See [Perl](#perl)
-- **Non-BCR deps**: declared once in `flake.nix`, not duplicated in `MODULE.bazel`
+- **Modules without a registry entry**: an `archive_override` in `MODULE.bazel`, served offline by the archive manifest. See [Non-BCR dependencies](#non-bcr-dependencies)
 - **Two lockfiles to bind them**: `flake.lock` pins nixpkgs, `MODULE.bazel.lock` pins Bazel deps. Together they fully determine every build input. The archives a build fetches live in a committed `flazel-archives.json`, written by `flazel-lock-archives` (see [The archives a build fetches](#the-archives-a-build-fetches)).
 
 ## Quick Start (C/C++)
@@ -1008,23 +1008,13 @@ and type `--config=asan`.
 
 ## Non-BCR dependencies
 
-### Bazel modules with no registry entry (`nonBcrDeps`)
+### Bazel modules with no registry entry
 
-For a `bazel_dep` whose module has no BCR entry, declare it in `flake.nix`:
-
-```nix
-nonBcrDeps = [
-  {
-    name = "my_module";
-    url = "https://github.com/org/repo/archive/v1.0.tar.gz";
-    hash = "sha256-...";
-    stripPrefix = "repo-1.0";
-  }
-];
-```
-
-flazel fetches and extracts the archive and writes an `--override_module` flag to
-`.bazelrc.nix`.
+A module fetched by URL is an `archive_override` in `MODULE.bazel`, patches
+allowed; `flazel-lock-archives` puts its archive in the manifest, which serves it
+offline (see [The archives a build fetches](#the-archives-a-build-fetches)). A
+module a flake builds goes through
+[`moduleOverrides`](#bazel-modules-from-flake-inputs-moduleoverrides).
 
 ### Bazel modules from flake inputs (`moduleOverrides`)
 
@@ -1043,7 +1033,7 @@ flazel reaches every consumer the same way.
 ### Repositories and offline archives (`archives`)
 
 A non-module **repository** (anything declared in `MODULE.bazel` via
-`use_repo_rule`: `http_archive`, `http_file`) is not a `nonBcrDeps` entry.
+`use_repo_rule`: `http_archive`, `http_file`) is not a module override.
 `--override_repository` cannot redirect it: a `use_repo_rule` repo's canonical
 name is `_main~_repo_rules~<name>`, which the flag does not match. Declare the
 repo in `MODULE.bazel` the normal way (with its `integrity`/`build_file`);
