@@ -1,0 +1,27 @@
+# One defect per sanitizer feature (flake.nix: sanitizers-<family>).
+load("@rules_cc//cc:defs.bzl", "cc_binary")
+
+cc_binary(
+    name = "heap_overflow",
+    srcs = ["heap_overflow.c"],
+)
+
+cc_binary(
+    name = "alloc_dealloc_mismatch",
+    srcs = ["alloc_dealloc_mismatch.cc"],
+)
+
+cc_binary(
+    name = "signed_overflow",
+    srcs = ["signed_overflow.c"],
+)
+
+cc_binary(
+    name = "race",
+    srcs = ["race.cc"],
+)
+
+cc_binary(
+    name = "float_cast_overflow",
+    srcs = ["float_cast_overflow.c"],
+)

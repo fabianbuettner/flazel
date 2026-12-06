@@ -285,7 +285,6 @@ let
     else if isBaremetal then
       ''
         "-nostdlib",
-        "-static",
         "-L@DEPS@/gcc-lib/lib/gcc/${targetTriple}/${gccVersion}",
         "-B@DEPS@/binutils/bin",
         "-lgcc",
@@ -293,7 +292,7 @@ let
       ''
     else if effectiveStatic then
       ''
-        ${fuseLinkerFlag}${pkgs.lib.optionalString (checkedRelocationModel != "pie") ''"-static",''}
+        ${fuseLinkerFlag}
         "-L@DEPS@/gcc-lib/lib/gcc/${targetTriple}/${gccVersion}",
         "-L@DEPS@/gcc-lib/lib",
         "-L@DEPS@/libc/lib",
@@ -450,6 +449,40 @@ let
       pkgs.lib.versionAtLeast clangUnwrapped.version "19"
     else
       pkgs.lib.versionAtLeast gccVersion "15";
+  # A sanitizer is supported where the toolchain's own link of a program needing
+  # its runtime succeeds, for a cross toolchain as for a native one.
+  sanitizerProbeFlags = {
+    asan = "-fsanitize=address";
+    ubsan = "-fsanitize=undefined,float-cast-overflow";
+    tsan = "-fsanitize=thread";
+  };
+  # As cc_toolchain_config.bzl compiles and links an executable.
+  executableProbeFlags =
+    pkgs.lib.optionalString (objectFormat == "elf")
+      {
+        pic = "-fPIC";
+        pie = "-fPIE ${if effectiveStatic then "-static-pie" else "-pie"}";
+        pde = "-fno-pie -no-pie";
+      }
+      .${checkedRelocationModel}
+    + pkgs.lib.optionalString (
+      objectFormat == "elf" && effectiveStatic && checkedRelocationModel != "pie"
+    ) " -static"
+    + pkgs.lib.optionalString isClang " -fsanitize-link-c++-runtime";
+  sanitizerProbeSource = pkgs.writeText "sanitizer_probe.c" ''
+    volatile int i = 1;
+    volatile double d = 1.5;
+    int g[2];
+    int main(void) { int s = i + 1; g[i] = s; return (int)d - 1 + g[0]; }
+  '';
+  # A static ASan or TSan executable does not start.
+  probesSanitizer = name: name == "ubsan" || !effectiveStatic;
+  linkFlagsFile = pkgs.writeText "link_flags" linkFlags;
+  # The Starlark list's strings, NUL-separated: parsed, never evaluated.
+  parseLinkFlags = pkgs.writeText "parse_link_flags.py" ''
+    import ast, sys
+    sys.stdout.write("\0".join(ast.literal_eval("[" + open(sys.argv[1]).read() + "\n]")))
+  '';
   starlarkBool = b: if b then "True" else "False";
   moduleMapAttr = pkgs.lib.optionalString isClang "\n    module_map = \":module.modulemap\",";
   parseHeadersFlags =
@@ -674,7 +707,8 @@ let
     ${compileIsystemFlags}    ],
         cxx_isystem_flags = [
     ${cxxIsystemFlags}    ],
-        link_flags = [${linkFlags}],
+        link_flags = [${linkFlags}
+    ],
         cxx_standard = "${cxxStandard}",
         c_standard = "${cStandard}",
         freestanding = ${if freestanding then "True" else "False"},
@@ -687,6 +721,9 @@ let
         }],
         supports_embed_dir = ${starlarkBool supportsEmbedDir},
         supports_header_parsing = ${starlarkBool supportsHeaderParsing},
+        supports_asan = @SUPPORTS_ASAN@,
+        supports_ubsan = @SUPPORTS_UBSAN@,
+        supports_tsan = @SUPPORTS_TSAN@,
         relocation_model = "${checkedRelocationModel}",
         links_statically = ${starlarkBool effectiveStatic},
     )
@@ -748,7 +785,7 @@ let
   # instantiates it with this toolchain's dynamic values as attributes.
   ccToolchainConfigBzl = ./cc_toolchain_config.bzl;
 
-  localConfigCc = pkgs.runCommand "local_config_cc" { } ''
+  localConfigCc = pkgs.runCommand "local_config_cc" { nativeBuildInputs = [ pkgs.python3 ]; } ''
     mkdir -p $out/bin $out/test
     cp ${ccToolchainBuild} $out/${generatedBuild}
     cp ${testToolchainBuild} $out/test/${generatedBuild}
@@ -759,6 +796,29 @@ let
     ${pkgs.lib.optionalString (
       checkedRelocationModel != "pic"
     ) "ln -s ${noSharedLibraries} $out/bin/no_shared_libraries"}
+    python3 ${parseLinkFlags} ${linkFlagsFile} >link_flags
+    mapfile -d "" -t link_flags <link_flags
+    link_flags=("''${link_flags[@]//@DEPS@/${localConfigCcDeps}}")
+    log=$out/sanitizer_probe.log
+    printf 'link flag: %s\n' "''${link_flags[@]}" >>$log
+    probe() {
+      local status=0
+      ${ccToolchainBinaries}/bin/gcc ${sanitizerProbeSource} -o probe $1 ${executableProbeFlags} "''${link_flags[@]}" \
+        >>$log 2>&1 || status=$?
+      echo "exit $status" >>$log
+      [ $status = 0 ] && echo True || echo False
+    }
+    ${pkgs.lib.concatStrings (
+      pkgs.lib.mapAttrsToList (name: flags: ''
+        echo "== ${name}" >>$log
+        substituteInPlace $out/${generatedBuild} --replace-fail @SUPPORTS_${pkgs.lib.toUpper name}@ ${
+          if probesSanitizer name then
+            ''"$(probe ${pkgs.lib.escapeShellArg flags})"''
+          else
+            "False; echo 'static link: not probed' >>$log"
+        }
+      '') sanitizerProbeFlags
+    )}
   '';
 
   # Toolchain dependencies - conditionally include libc

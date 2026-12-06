@@ -13,7 +13,7 @@ One `nix develop` gives you a hermetic compiler, linker and libc. One `bazel bui
 - **Cross-compilation**: x86_64, aarch64, riscv32, riscv64, mips64, arm, and 32- and 64-bit Windows (mingw-w64). All in one shell.
 - **Nixpkgs libraries**: `nixpkgsLibs = { openssl = pkgs.openssl; }` in Nix, `@openssl//:openssl` in Bazel. Transitive deps handled.
 - **Hardened by default**: `_FORTIFY_SOURCE=3`, stack protectors, GLIBCXX assertions, split DWARF. Opt out per feature if you dare.
-- **Sanitizers**: `asan`, `ubsan`, `tsan` as `--features=` flags. Mutual exclusion enforced. ASan+UBSan layering works.
+- **Sanitizers**: `asan`, `ubsan`, `tsan`, `float_cast_overflow` as `--features=` flags, on toolchains with the runtimes. Mutual exclusion enforced. ASan+UBSan layering works.
 - **Header checks**: `layering_check` (clang) and `parse_headers` (clang, GCC 15+). Find your missing `deps` and non-self-contained headers before CI does.
 - **Build tuning**: `lto`, `gc_sections`, `hidden_visibility`, `gdb_index`
 - **Coverage**: gcov and llvm-cov via `bazel coverage`
@@ -841,23 +841,24 @@ default, is the setup above. `"pie"` and `"pde"` are for projects that build no
 shared libraries: no source compiles PIC, and on ELF every C and C++ compile and
 executable link passes `-fPIE` and `-pie`, or `-fno-pie` and `-no-pie`, whatever
 the compiler defaults to, exec tools included (which `--features` does not reach
-and `--host_features` does). A static toolchain links `"pie"` executables as
-`-static-pie`; a runtime with absolute relocations makes that link fail loudly.
-Under `"pie"` on ELF, analysis refuses a driver `-static` or `--static` in
-`target.linkFlags`; it cannot see one passed through `linkopts` or
-`fully_static_link`, which on a dynamic toolchain overrides `"pie"` into a
-static non-PIE executable under either driver and, with GCC on a static
-toolchain, breaks `-static-pie`. Bare metal refuses `"pie"`: no startup code
-would relocate the executable. Under both
+and `--host_features` does). On ELF only `static = true` links statically:
+flazel passes `-static`, or `-static-pie` under `"pie"`, also when
+`target.linkFlags` replaces its own link flags, and a runtime with absolute
+relocations makes that link fail loudly. Analysis refuses a driver `-static`,
+`--static` or `-static-pie` in `target.linkFlags` under every model;
+it cannot see one passed through `linkopts` or `fully_static_link`, which on a
+dynamic toolchain overrides `"pie"` into a static non-PIE executable under
+either driver and, with GCC on a static toolchain, breaks `-static-pie`. Bare
+metal refuses `"pie"`: no startup code would relocate the executable. Under both
 models, as a rule on every target, flazel refuses shared libraries: both
 shared-library link actions, `c++-link-dynamic-library` being the one
 `cc_shared_library` and `cc_binary(linkshared = True)` use, fail with a message
 naming the model, and `--force_pic` fails analysis. No linker reliably refuses
 non-PIC objects in a shared library: on aarch64, bfd silently mis-addresses
-local-exec thread-locals and lld silently diverges on copy-relocated data. So the
-guard cannot let rustc's PIC links through either, and a project with rules_rust
-proc-macros or cdylibs keeps `"pic"`. Windows has no relocation model and gets
-no flag. Mach-O refuses `"pde"`, since every executable there is PIE.
+local-exec thread-locals and lld silently diverges on copy-relocated data. So
+the guard cannot let rustc's PIC links through either, and a project with
+rules_rust proc-macros or cdylibs keeps `"pic"`. Windows has no relocation model
+and gets no flag. Mach-O refuses `"pde"`, since every executable there is PIE.
 
 `bind_now` turns the RELRO every supported linker already applies into full
 RELRO. A consumer wants it here rather than as `--linkopt=-Wl,-z,now`, which
@@ -948,6 +949,7 @@ Bazel never passes, are not checked).
 | `asan` | `-fsanitize=address -fno-omit-frame-pointer` | `provides=["sanitizer"]` |
 | `ubsan` | `-fsanitize=undefined` | layers with asan or tsan |
 | `tsan` | `-fsanitize=thread` | `provides=["sanitizer"]` |
+| `float_cast_overflow` | `-fsanitize=float-cast-overflow` | layers with all three |
 | `lto` | `-flto=thin` / `-flto=auto` | |
 | `hidden_visibility` | `-fvisibility=hidden` | |
 | `freestanding` | `-ffreestanding` | usually set via `target.freestanding = true` |
@@ -960,6 +962,20 @@ Bazel never passes, are not checked).
 posture (`libc = null`): set `target.freestanding = true`. A no-libc build also
 wants `--features=-stack_protector_strong` and no `-c opt` (its `fortify_source`),
 since both emit calls to libc symbols a freestanding link cannot resolve.
+
+A sanitizer is defined only where the toolchain's own link of a program needing its
+runtime succeeds, probed when the toolchain is built, for a cross toolchain as for a
+native one; `toolchains/<name>/cc/sanitizer_probe.log` says why one is missing. A
+static toolchain has no `asan` or `tsan`, since a static ASan or TSan executable
+does not start. So mingw-w64, musl and bare metal go without, and i686 and 32-bit
+arm without `tsan`. The probe has not run on a Mach-O toolchain. Bazel ignores a
+request for a feature a toolchain does not define, so a target a transition moves to
+such a toolchain still builds; on mingw-w64 and musl the same flags passed as
+`--copt` and `--linkopt` fail its link. `float_cast_overflow` shares the UBSan
+runtime; it is the check GCC's `-fsanitize=undefined` leaves out (clang's includes
+it), and like `ubsan` it does not recover. On clang every sanitizer link adds
+`-fsanitize-link-c++-runtime`, since its C driver otherwise leaves out ASan's
+`operator new` and `delete`.
 
 ### Usage
 

@@ -2021,13 +2021,14 @@
           assert accepts clangArgs "pic";
           pkgs.runCommand "flazel-cc-relocation-model-eval" { } "echo ok > $out";
 
-        # Under "pie" analysis refuses a driver -static in target.linkFlags, as parsed
-        # tokens, and accepts the flags that only look alike; refused is the flag the
-        # message names, or null. Analysis only: target.linkFlags replaces flazel's
-        # own list, so these toolchains could not link.
-        mkPieLinkFlagsCheck =
+        # Under every model on ELF, analysis refuses a driver -static, --static or
+        # -static-pie in target.linkFlags, as parsed tokens, and accepts the flags that
+        # only look alike; refused is the flag the message names, or null. Analysis
+        # only: target.linkFlags replaces flazel's own list, so these could not link.
+        mkStaticLinkFlagsCheck =
           {
             name,
+            model,
             linkFlags,
             refused,
           }:
@@ -2036,7 +2037,7 @@
             variant = variants.default;
             shell.toolchains.default = flazel.lib.cc.mkConfig {
               inherit pkgs;
-              relocationModel = "pie";
+              relocationModel = model;
               target.linkFlags = linkFlags;
             };
             script = ''
@@ -2051,8 +2052,8 @@
                 else
                   ''
                     if aquery; then
-                      fail ${pkgs.lib.escapeShellArg linkFlags}" was accepted under pie"
-                    elif refusal=$(grep -m1 -- 'flazel: target.linkFlags passes ${refused} under' $TMPDIR/aquery.err); then
+                      fail ${pkgs.lib.escapeShellArg linkFlags}" was accepted under ${model}"
+                    elif refusal=$(grep -m1 -- 'flazel: target.linkFlags passes ${refused}:' $TMPDIR/aquery.err); then
                       echo "refused: $refusal"
                     else
                       cat $TMPDIR/aquery.err >&2
@@ -2062,12 +2063,18 @@
               }
             '';
           };
-        pieLinkFlagsChecks =
+        staticLinkFlagsChecks =
           pkgs.lib.mapAttrs'
             (
               case: c:
               pkgs.lib.nameValuePair "pie-link-flags-${case}" (
-                mkPieLinkFlagsCheck (c // { name = "pie-link-flags-${case}"; })
+                mkStaticLinkFlagsCheck (
+                  c
+                  // {
+                    name = "pie-link-flags-${case}";
+                    model = "pie";
+                  }
+                )
               )
             )
             {
@@ -2088,11 +2095,41 @@
                 linkFlags = ''"-Xlinker", "-Xlinker", "-static",'';
                 refused = "-static";
               };
+              # Ends in a comment with no newline after it, which must not swallow the
+              # list's closing bracket.
               accepted = {
-                linkFlags = ''"-static-pie", "-static-libgcc", "-static-libstdc++", "-Wl,-static", "-Xlinker", "-static", "-Xlinker", "-Xlinker", "-Xlinker", "-static",'';
+                linkFlags = ''"-static-libgcc", "-static-libstdc++", "-Wl,-static", "-Xlinker", "-static", "-Xlinker", "-Xlinker", "-Xlinker", "-static", # comment'';
                 refused = null;
               };
-            };
+              static-pie = {
+                linkFlags = ''"-static-pie",'';
+                refused = "-static-pie";
+              };
+            }
+          //
+            pkgs.lib.mapAttrs'
+              (
+                model: c:
+                pkgs.lib.nameValuePair "${model}-link-flags-static-pie" (
+                  mkStaticLinkFlagsCheck (
+                    c
+                    // {
+                      name = "${model}-link-flags-static-pie";
+                      inherit model;
+                    }
+                  )
+                )
+              )
+              {
+                pic = {
+                  linkFlags = ''"-static-pie",'';
+                  refused = "-static-pie";
+                };
+                pde = {
+                  linkFlags = ''"-static-pie",'';
+                  refused = "-static-pie";
+                };
+              };
 
         # From C++ and C, #embed finds a source file and a generated one by workspace
         # path through embed_dirs: the program runs, a .d names each relative to the
@@ -2330,6 +2367,376 @@
             bazel build //hello:hello || fail "GCC 14 could not build //hello:hello"
           '';
         };
+
+        # Each //sanitizers:<bin> holds a defect one sanitizer feature finds: flag is
+        # that feature's, message its report, and stops whether the program ends there
+        # (TSan reports, runs on and exits 66).
+        sanitizerCases = {
+          heap_overflow = {
+            feature = "asan";
+            flag = "-fsanitize=address";
+            message = "AddressSanitizer: heap-buffer-overflow";
+            stops = true;
+          };
+          alloc_dealloc_mismatch = {
+            feature = "asan";
+            flag = "-fsanitize=address";
+            message = "AddressSanitizer: alloc-dealloc-mismatch";
+            stops = true;
+          };
+          signed_overflow = {
+            feature = "ubsan";
+            flag = "-fsanitize=undefined";
+            message = "runtime error: signed integer overflow";
+            stops = true;
+          };
+          race = {
+            feature = "tsan";
+            flag = "-fsanitize=thread";
+            message = "ThreadSanitizer: data race";
+            stops = false;
+          };
+          float_cast_overflow = {
+            feature = "float_cast_overflow";
+            flag = "-fsanitize=float-cast-overflow";
+            message = "runtime error: .* is outside the range of representable values of type 'int'";
+            stops = true;
+          };
+        };
+
+        # Each case's defect is found where `defined` holds its feature, with a clean
+        # control and float_cast_overflow composed; elsewhere the request is ignored.
+        mkSanitizerCheck =
+          {
+            name,
+            cfg,
+            windows,
+            runner,
+            defined,
+            # "fires" or "runs": float_cast_overflow under ubsan alone, which GCC's omits.
+            floatCastUnderUbsan,
+            # Per case, the message and stops this runner sees instead.
+            reports,
+            # The program every case builds instead of its own, or null.
+            program,
+            # Where a feature is ignored, the raw flags' link error as a regex, or null.
+            rawLinkError,
+          }:
+          let
+            exe = if windows then ".exe" else "";
+            cases = builtins.mapAttrs (bin: c: c // { inherit bin; } // reports.${bin} or { }) sanitizerCases;
+            isDefined = feature: builtins.elem feature defined;
+            programOf =
+              c:
+              if program != null then
+                program
+              else
+                {
+                  pkg = "sanitizers";
+                  inherit (c) bin;
+                  expect = "flazel ${c.bin} unchecked";
+                };
+            # target, binary path, then the message and whether it stops, or the
+            # expected output.
+            location =
+              c: "//${(programOf c).pkg}:${(programOf c).bin} ${(programOf c).pkg}/${(programOf c).bin}";
+            firesArgs =
+              c: "${location c} ${pkgs.lib.escapeShellArg c.message} ${if c.stops then "yes" else "no"}";
+            runsArgs = c: "${location c} ${pkgs.lib.escapeShellArg (programOf c).expect}";
+            targetOf = c: "//${(programOf c).pkg}:${(programOf c).bin}";
+            perCase =
+              _: c:
+              ''
+                compiles=$(actions_of CppCompile ${targetOf c} --features=${c.feature})
+                links=$(actions_of CppLink ${targetOf c} --features=${c.feature})
+                [ -n "$compiles" ] || fail "no compile of ${targetOf c}"
+                [ -n "$links" ] || fail "no link of ${targetOf c}"
+              ''
+              + (
+                if isDefined c.feature then
+                  ''
+                    if grep -v -q -E -- ' ${c.flag}( |$)' <<<"$compiles"; then fail "a compile of ${targetOf c} lacks ${c.flag}"; fi
+                    grep -q -E -- ' ${c.flag}( |$)' <<<"$links" || fail "the link of ${targetOf c} lacks ${c.flag}"
+                    fires ${firesArgs c} --features=${c.feature}
+                    runs ${runsArgs c}
+                  ''
+                else
+                  ''
+                    if grep -q -- '-fsanitize' <<<"$compiles$links"; then fail "the ignored ${c.feature} passed a sanitizer flag"; fi
+                    runs ${runsArgs c} --features=${c.feature}
+                  ''
+                  + pkgs.lib.optionalString (rawLinkError != null) ''
+                    if bazel build "''${p[@]}" --copt=${c.flag} --linkopt=${c.flag} ${targetOf c} 2>$TMPDIR/raw.err; then
+                      fail "the raw ${c.flag} linked ${targetOf c}"
+                    elif refusal=$(grep -m1 -E -- ${pkgs.lib.escapeShellArg rawLinkError} $TMPDIR/raw.err); then
+                      echo "raw ${c.flag}: $refusal"
+                    else
+                      cat $TMPDIR/raw.err >&2
+                      fail "the raw ${c.flag} failed for another reason"
+                    fi
+                  ''
+              );
+            floatCast = cases.float_cast_overflow;
+            # A feature whose cases all run as written here.
+            runnable =
+              feature:
+              isDefined feature
+              && !builtins.any (bin: sanitizerCases.${bin}.feature == feature) (builtins.attrNames reports);
+            composed = builtins.filter runnable [
+              "asan"
+              "tsan"
+            ];
+          in
+          mkShellCheck {
+            inherit name;
+            variant = variants.default;
+            shell.toolchains.default = cfg;
+            script = ''
+              p=(--platforms=@local_config_cc_default//:platform)
+              # The arguments of $2's $1 actions under the flags after them, one action per line.
+              actions_of() {
+                local mnemonic=$1 target=$2
+                shift 2
+                bazel aquery "''${p[@]}" "$@" "mnemonic(\"$mnemonic\", $target)" --output=jsonproto \
+                  | jq -r '(.actions // [])[].arguments | join(" ")'
+              }
+              # Builds $1 under the flags after $2, runs $2 (its path under bazel-bin) and
+              # sets printed and status; $out is the derivation's.
+              run() {
+                local target=$1 bin=$2
+                shift 2
+                bazel build "''${p[@]}" "$@" $target || { fail "could not build $target $*"; return 1; }
+                if printed=$(${runner} ./bazel-bin/$bin${exe} 2>$TMPDIR/run.err); then status=0; else status=$?; fi
+                printed=$(tr -d '\r' <<<"$printed")
+                echo "$target [$*]: exit $status, printed '$printed'; $(grep -m1 -E 'Sanitizer|runtime error' $TMPDIR/run.err || true)"
+              }
+              # $1 reports the regex $3, and ends there if $4 is yes.
+              fires() {
+                local target=$1 bin=$2 message=$3 stops=$4
+                shift 4
+                run $target $bin "$@" || return 0
+                [ "$status" != 0 ] || fail "$target [$*] exited 0"
+                grep -q -E -- "$message" $TMPDIR/run.err || { cat $TMPDIR/run.err >&2; fail "$target [$*] did not report $message"; }
+                if [ "$stops" = yes ] && [ -n "$printed" ]; then fail "$target [$*] ran past the defect"; fi
+              }
+              # $1 runs clean and prints $3.
+              runs() {
+                local target=$1 bin=$2 want=$3
+                shift 3
+                run $target $bin "$@" || return 0
+                if [ "$status" != 0 ] || [ "$printed" != "$want" ]; then
+                  cat $TMPDIR/run.err >&2
+                  fail "$target [$*] exited $status, printed '$printed'"
+                fi
+              }
+              ${pkgs.lib.concatStrings (pkgs.lib.mapAttrsToList perCase cases)}
+              ${pkgs.lib.optionalString (isDefined "float_cast_overflow") ''
+                fires ${firesArgs floatCast} --features=float_cast_overflow --features=ubsan
+                ${floatCastUnderUbsan} ${
+                  if floatCastUnderUbsan == "fires" then firesArgs floatCast else runsArgs floatCast
+                } --features=ubsan
+                ${pkgs.lib.concatMapStrings (feature: ''
+                  fires ${firesArgs floatCast} --features=float_cast_overflow --features=${feature}
+                '') composed}
+              ''}
+            '';
+          };
+
+        # A hosted cross toolchain whose GCC ships ASan and UBSan, but no TSan.
+        gnu32 = pkgs.pkgsCross.gnu32;
+        i686Cfg = flazel.lib.cc.mkConfig {
+          inherit pkgs;
+          gcc = gnu32.buildPackages.gcc;
+          target = {
+            triple = gnu32.stdenv.hostPlatform.config;
+            libc = gnu32.stdenv.cc.libc;
+            libcName = "glibc";
+            binutils = gnu32.buildPackages.binutils;
+          };
+        };
+        allSanitizers = [
+          "asan"
+          "ubsan"
+          "tsan"
+          "float_cast_overflow"
+        ];
+        sanitizerChecks =
+          pkgs.lib.mapAttrs'
+            (
+              family: args:
+              pkgs.lib.nameValuePair "sanitizers-${family}" (
+                mkSanitizerCheck ({ name = "sanitizers-${family}"; } // args)
+              )
+            )
+            {
+              gcc = {
+                inherit (stdcxxexpFamilies.gcc) cfg windows runner;
+                defined = allSanitizers;
+                floatCastUnderUbsan = "runs";
+                reports = { };
+                program = null;
+                rawLinkError = null;
+              };
+              clang = {
+                inherit (stdcxxexpFamilies.clang) cfg windows runner;
+                defined = allSanitizers;
+                floatCastUnderUbsan = "fires";
+                reports = { };
+                program = null;
+                rawLinkError = null;
+              };
+              aarch64 = {
+                inherit (stdcxxexpFamilies.aarch64) cfg windows runner;
+                defined = allSanitizers;
+                floatCastUnderUbsan = "runs";
+                # qemu-user hands the guest the host's 47-bit address space, which TSan
+                # refuses at startup: the run shows only that its runtime is linked.
+                reports.race.message = "ThreadSanitizer: unsupported VMA range";
+                program = null;
+                rawLinkError = null;
+              };
+              i686 = {
+                cfg = i686Cfg;
+                windows = false;
+                runner = "";
+                defined = [
+                  "asan"
+                  "ubsan"
+                  "float_cast_overflow"
+                ];
+                floatCastUnderUbsan = "runs";
+                reports = { };
+                program = null;
+                rawLinkError = "cannot find -ltsan";
+              };
+              mingw64 = {
+                inherit (stdcxxexpFamilies.mingw64) cfg windows runner;
+                defined = [ ];
+                floatCastUnderUbsan = null;
+                reports = { };
+                program = null;
+                rawLinkError = "cannot read spec file [^ ]*libsanitizer\\.spec";
+              };
+              musl = {
+                inherit (stdcxxexpFamilies.musl) cfg windows runner;
+                defined = [ ];
+                floatCastUnderUbsan = null;
+                reports = { };
+                program = null;
+                rawLinkError = "cannot read spec file [^ ]*libsanitizer\\.spec";
+              };
+              baremetal = {
+                cfg = freestandingCfg;
+                windows = false;
+                runner = "";
+                defined = [ ];
+                floatCastUnderUbsan = null;
+                reports = { };
+                program = {
+                  pkg = "freestanding";
+                  bin = "freestanding";
+                  expect = "flazel freestanding ok";
+                };
+                rawLinkError = null;
+              };
+            };
+
+        # What each toolchain repository declares from its sanitizer probe, the static
+        # ones linking glibc's archives; and that the probe passes link flags as data.
+        sanitizersProbe =
+          let
+            staticGlibc =
+              args:
+              flazel.lib.cc.mkConfig (
+                {
+                  inherit pkgs;
+                  gcc = pkgs.gcc;
+                  static = true;
+                  target = {
+                    triple = "x86_64-unknown-linux-gnu";
+                    libc = pkgs.glibc.static;
+                    libcName = "glibc";
+                    fortifyHeaders = null;
+                    # pkgsStatic's ld is static and cannot load GCC's LTO plugin.
+                    binutils = pkgs.binutils;
+                  };
+                }
+                // args
+              );
+            armv7l = pkgs.pkgsCross.armv7l-hf-multiplatform;
+            noAsanTsan = "asan=False ubsan=True tsan=False";
+            cases = {
+              static-gcc = {
+                cfg = staticGlibc { };
+                expect = noAsanTsan;
+              };
+              static-pie-gcc = {
+                cfg = staticGlibc { relocationModel = "pie"; };
+                expect = noAsanTsan;
+              };
+              static-pie-clang = {
+                cfg = staticGlibc {
+                  relocationModel = "pie";
+                  compiler = "clang";
+                  clang = pkgs.clang;
+                };
+                expect = noAsanTsan;
+              };
+              # compiler-rt names it armhf, and ships no TSan for it.
+              armv7l-clang = {
+                cfg = flazel.lib.cc.mkConfig {
+                  inherit pkgs;
+                  compiler = "clang";
+                  clang = armv7l.buildPackages.clang;
+                  gcc = armv7l.buildPackages.gcc;
+                  target = {
+                    triple = armv7l.stdenv.hostPlatform.config;
+                    cpu = "arm";
+                    libc = armv7l.stdenv.cc.libc;
+                    libcName = "glibc";
+                  };
+                };
+                expect = "asan=True ubsan=True tsan=False";
+              };
+            };
+            # target.linkFlags replaces flazel's own, so this toolchain cannot link.
+            injection = flazel.lib.cc.mkConfig {
+              inherit pkgs;
+              target.linkFlags = ''"-Wl,-rpath,$ORIGIN/../lib", "$(touch $out/injected)", '`touch $out/injected`','';
+            };
+          in
+          pkgs.runCommand "flazel-cc-sanitizers-probe" { } ''
+            failed=0
+            # $1 declares the sanitizers $3 in its repository $2.
+            declares() {
+              local build got
+              build=$(grep -ls 'cc_toolchain_config(' $2/* || true)
+              [ -n "$build" ] || { echo "FAIL: $1 has no generated BUILD" >&2; failed=1; return; }
+              got=$(for n in asan ubsan tsan; do sed -n "s/^ *supports_$n = \(True\|False\),$/$n=\1/p" "$build"; done | paste -sd' ')
+              echo "$1: $got"
+              if [ "$got" != "$3" ]; then
+                echo "FAIL: $1 declares '$got', want '$3'" >&2
+                cat $2/sanitizer_probe.log >&2
+                failed=1
+              fi
+            }
+            ${pkgs.lib.concatStrings (
+              pkgs.lib.mapAttrsToList (name: c: ''
+                declares ${name} ${c.cfg.bazelNixDeps}/toolchains/default/cc ${pkgs.lib.escapeShellArg c.expect}
+              '') cases
+            )}
+            repo=${injection.bazelNixDeps}/toolchains/default/cc
+            for flag in '-Wl,-rpath,$ORIGIN/../lib' '$(touch $out/injected)' '`touch $out/injected`'; do
+              if grep -qxF "link flag: $flag" $repo/sanitizer_probe.log; then
+                echo "passed intact: $flag"
+              else
+                echo "FAIL: the probe did not pass $flag intact" >&2
+                failed=1
+              fi
+            done
+            if [ -e $repo/injected ]; then echo "FAIL: the probe executed a link flag" >&2; failed=1; fi
+            [ "$failed" = 0 ] && echo ok > $out
+          '';
 
         # C compiles and C header parses get none of warnings_pedantic's C++-only
         # flags, which GCC's cc1 rejects for C; C++ ones get all of them.
@@ -2627,8 +3034,12 @@
           // stdcxxexpChecks
           // stdatomicChecks
           // relocationChecks
-          // pieLinkFlagsChecks
-          // embedChecks;
+          // staticLinkFlagsChecks
+          // embedChecks
+          // sanitizerChecks
+          // {
+            sanitizers-probe = sanitizersProbe;
+          };
       in
       {
         # nix flake check builds all; nix build .#checks.<system>.clang runs one.

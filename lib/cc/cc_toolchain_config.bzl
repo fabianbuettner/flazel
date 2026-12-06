@@ -329,7 +329,7 @@ def _executable_relocation_features(model, elf, links_statically):
         ],
     )]
 
-# Under "pie" a driver -static overrides -pie, and breaks GCC's -static-pie.
+# Only static = true links statically, as -static or -static-pie (_static_link_features).
 # The token after each -Xlinker is the linker's, as -Wl,-static is.
 def _refuse_static_driver_flag(link_flags):
     linker_token = False
@@ -338,8 +338,21 @@ def _refuse_static_driver_flag(link_flags):
             linker_token = False
         elif flag == "-Xlinker":
             linker_token = True
-        elif flag in ["-static", "--static"]:
-            fail("flazel: target.linkFlags passes %s under relocationModel = \"pie\", which it overrides: remove it; with static = true, flazel links \"pie\" as -static-pie itself." % flag)
+        elif flag in ["-static", "--static", "-static-pie"]:
+            fail("flazel: target.linkFlags passes %s: remove it and set static = true, which links -static, or -static-pie under relocationModel = \"pie\"." % flag)
+
+# A static ELF toolchain's -static; under "pie", _executable_relocation_features links -static-pie.
+def _static_link_features(elf, links_statically, model):
+    if not (elf and links_statically and model != "pie"):
+        return []
+    return [feature(
+        name = "static_link",
+        enabled = True,
+        flag_sets = [flag_set(
+            actions = _LINK_ACTIONS,
+            flag_groups = [flag_group(flags = ["-static"])],
+        )],
+    )]
 
 # Under "pie" and "pde" a shared library link fails, naming the model:
 # README.md, relocationModel, says why it may not link silently.
@@ -429,6 +442,56 @@ def _embed_dir_features(supported):
         )],
     )]
 
+# Defined only where toolchain.nix's probe linked the runtime; Bazel ignores a request
+# elsewhere. Clang links with its C driver, which leaves out the C++ runtime unasked.
+def _sanitizer_features(ctx):
+    link_flags = ["-fsanitize-link-c++-runtime"] if ctx.attr.is_clang else []
+    features = []
+    if ctx.attr.supports_asan:
+        features.append(_sanitizer_feature(
+            "asan",
+            ["-fsanitize=address", "-fno-omit-frame-pointer", "-fno-sanitize-recover=all"],
+            ["-fsanitize=address"] + link_flags,
+            provides = ["sanitizer"],
+        ))
+    if ctx.attr.supports_ubsan:
+        features.append(_sanitizer_feature(
+            "ubsan",
+            ["-fsanitize=undefined", "-fno-sanitize-recover=undefined"],
+            ["-fsanitize=undefined"] + link_flags,
+            provides = [],
+        ))
+        features.append(_sanitizer_feature(
+            "float_cast_overflow",
+            ["-fsanitize=float-cast-overflow", "-fno-sanitize-recover=float-cast-overflow"],
+            ["-fsanitize=float-cast-overflow"] + link_flags,
+            provides = [],
+        ))
+    if ctx.attr.supports_tsan:
+        features.append(_sanitizer_feature(
+            "tsan",
+            ["-fsanitize=thread", "-fno-omit-frame-pointer"],
+            ["-fsanitize=thread"] + link_flags,
+            provides = ["sanitizer"],
+        ))
+    return features
+
+def _sanitizer_feature(name, compile_flags, link_flags, provides):
+    return feature(
+        name = name,
+        provides = provides,
+        flag_sets = [
+            flag_set(
+                actions = _COMPILE_ACTIONS,
+                flag_groups = [flag_group(flags = compile_flags)],
+            ),
+            flag_set(
+                actions = _LINK_ACTIONS,
+                flag_groups = [flag_group(flags = link_flags)],
+            ),
+        ],
+    )
+
 # @DEPS@ in flags is the deps repo's execroot path, known only here under
 # bzlmod.
 def _with_deps_root(ctx, flags):
@@ -439,7 +502,7 @@ def _impl(ctx):
     targets_windows = ctx.attr.object_format == "pe"
     elf = ctx.attr.object_format == "elf"
     pic = ctx.attr.relocation_model == "pic"
-    if ctx.attr.relocation_model == "pie" and elf:
+    if elf:
         _refuse_static_driver_flag(ctx.attr.link_flags)
     if pic:
         relocation_features = [] if targets_windows else _pic_features(elf)
@@ -599,57 +662,6 @@ def _impl(ctx):
             ],
         ),
         feature(
-            name = "asan",
-            provides = ["sanitizer"],
-            flag_sets = [
-                flag_set(
-                    actions = _COMPILE_ACTIONS,
-                    flag_groups = [flag_group(flags = [
-                        "-fsanitize=address",
-                        "-fno-omit-frame-pointer",
-                        "-fno-sanitize-recover=all",
-                    ])],
-                ),
-                flag_set(
-                    actions = _LINK_ACTIONS,
-                    flag_groups = [flag_group(flags = ["-fsanitize=address"])],
-                ),
-            ],
-        ),
-        feature(
-            name = "ubsan",
-            flag_sets = [
-                flag_set(
-                    actions = _COMPILE_ACTIONS,
-                    flag_groups = [flag_group(flags = [
-                        "-fsanitize=undefined",
-                        "-fno-sanitize-recover=undefined",
-                    ])],
-                ),
-                flag_set(
-                    actions = _LINK_ACTIONS,
-                    flag_groups = [flag_group(flags = ["-fsanitize=undefined"])],
-                ),
-            ],
-        ),
-        feature(
-            name = "tsan",
-            provides = ["sanitizer"],
-            flag_sets = [
-                flag_set(
-                    actions = _COMPILE_ACTIONS,
-                    flag_groups = [flag_group(flags = [
-                        "-fsanitize=thread",
-                        "-fno-omit-frame-pointer",
-                    ])],
-                ),
-                flag_set(
-                    actions = _LINK_ACTIONS,
-                    flag_groups = [flag_group(flags = ["-fsanitize=thread"])],
-                ),
-            ],
-        ),
-        feature(
             name = "lto",
             flag_sets = [
                 flag_set(
@@ -727,7 +739,7 @@ def _impl(ctx):
                 with_features = [with_feature_set(features = ["dbg"])],
             )],
         ),
-    ] + (_windows_features() if targets_windows else []) + relocation_features + (_elf_features(ctx.attr.loads_shared_objects) if elf else []) + (_clang_features() if ctx.attr.is_clang else []) + (_mingw_gcc_features(ctx.attr.target_cpu) if ctx.attr.compiler == "mingw-gcc" else []) + parse_headers_features + _embed_dir_features(ctx.attr.supports_embed_dir)
+    ] + (_windows_features() if targets_windows else []) + relocation_features + _static_link_features(elf, ctx.attr.links_statically, ctx.attr.relocation_model) + (_elf_features(ctx.attr.loads_shared_objects) if elf else []) + (_clang_features() if ctx.attr.is_clang else []) + (_mingw_gcc_features(ctx.attr.target_cpu) if ctx.attr.compiler == "mingw-gcc" else []) + parse_headers_features + _embed_dir_features(ctx.attr.supports_embed_dir) + _sanitizer_features(ctx)
 
     return cc_common.create_cc_toolchain_config_info(
         ctx = ctx,
@@ -786,6 +798,10 @@ cc_toolchain_config = rule(
         # Whether the compiler takes --embed-dir.
         "supports_embed_dir": attr.bool(mandatory = True),
         "supports_header_parsing": attr.bool(mandatory = True),
+        # Whether the toolchain's own link of each sanitizer's runtime succeeded.
+        "supports_asan": attr.bool(mandatory = True),
+        "supports_tsan": attr.bool(mandatory = True),
+        "supports_ubsan": attr.bool(mandatory = True),
         # mkConfig's relocationModel.
         "relocation_model": attr.string(mandatory = True, values = ["pde", "pic", "pie"]),
         # Whether executables link statically; toolchain.nix leaves "pie"'s -static out.
