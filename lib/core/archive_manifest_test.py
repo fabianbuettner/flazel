@@ -8,8 +8,13 @@ and platforms overridden as <case> says, recorded unedited but for scrubbed
 local paths. The remote_patches case names an unresolvable patch URL, which
 show_repo prints without fetching.
 
-testdata/show_repo/bazel<N>-registry.txt is `bazel mod show_repo` of the
-registry modules REGISTRY_KEYS from tests/fetched-modules, scrubbed alike.
+testdata/show_repo/bazel<N>-registry.txt is `bazel mod show_repo` of three
+registry modules from tests/fetched-modules, scrubbed alike.
+
+testdata/show_repo/bazel<N>-all_repos.txt holds blocks of `bazel mod show_repo
+--all_repos`, each whole and in order but for scrubbed local paths, from a
+project of tests/archive-override's helper module, zlib 1.3.2 (overlay files)
+and a use_repo_rule http_file named two_urls with archive-override's urls.
 """
 import importlib.util
 import os
@@ -27,13 +32,11 @@ spec.loader.exec_module(am)
 REAL_OBSERVE = am.observe
 
 VERSIONS = (8, 9)
-KEYS = ["flazel@_", "platforms@_"]
 URL = ("https://github.com/bazelbuild/platforms/releases/download/1.0.0/"
        "platforms-1.0.0.tar.gz")
 SHA = "3384eb1c30762704fbe38e440204e114154086c8fc8a8c2e3e28441028c019a8"
 ARCHIVE = ((URL,), SHA, "")
 
-REGISTRY_KEYS = ["libpfm@4.11.0.bcr.1", "lz4@1.10.0.bcr.2", "rules_cc@0.2.27"]
 BCR = "https://bcr.bazel.build/modules/"
 LIBPFM = {
     "5da5f8872bde14b3634c9688d980f68bda28b510268723cc12973eedbab9fecc":
@@ -80,16 +83,18 @@ def answering(text):
     return lambda *args: text
 
 
+def declared(text):
+    return am.declared_entries(am.parse_blocks(text))[0]
+
+
 class OverrideEntries(unittest.TestCase):
     def entries(self, text):
-        am.bazel = answering(text)
-        return am.module_entries(KEYS)
+        return declared(text)
 
     def refused(self, text):
-        am.bazel = answering(text)
         with self.assertRaises(SystemExit) as cm:
-            am.module_entries(KEYS)
-        self.assertIn("platforms@_", str(cm.exception.code))
+            declared(text)
+        self.assertIn("module platforms (", str(cm.exception.code))
         self.assertIn("not supported offline", str(cm.exception.code))
 
     def test_archive_kept_with_hex_sha_and_local_skipped(self):
@@ -177,78 +182,214 @@ class Downloads(unittest.TestCase):
 
 
 class RegistryModules(unittest.TestCase):
-    def entries(self, version):
-        am.bazel = answering(dump(version, "registry"))
-        return am.module_entries(REGISTRY_KEYS)
-
     def test_archive_patches_and_overlay_files_declared(self):
         for v in VERSIONS:
             with self.subTest(bazel=v):
                 self.assertEqual(
-                    self.entries(v),
+                    declared(dump(v, "registry")),
                     {((u,), h, "")
                      for h, u in {**LIBPFM, **LZ4, **RULES_CC}.items()},
                 )
 
-    def test_a_short_answer_is_refused(self):
-        am.bazel = answering(dump(9, "registry"))
+
+ZLIB = {
+    "bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16":
+    "https://github.com/madler/zlib/releases/download/v1.3.2/"
+    "zlib-1.3.2.tar.gz",
+    "aa22f6604831f5f4eb06dd30d95adc4cc4608fbc9551aca3f26a64b8c6565997":
+    BCR + "zlib/1.3.2/overlay/BUILD.bazel",
+    "7303cb87d80e438f313194fc640e38475a8d337b8c70ff6a0725f55236566a33":
+    BCR + "zlib/1.3.2/overlay/MODULE.bazel",
+}
+ZLIB_SHA = "bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16"
+TWO_URLS = (
+    ("https://example.invalid/module_dot_bazel.patch",
+     BCR + "zlib/1.3.1.bcr.3/patches/module_dot_bazel.patch"),
+    "11b71e04dd3a38a80a06ec92b77a99bcded6e91c008b3f613528262329b45e73",
+    "",
+)
+ZLIB_INTEGRITY = "sha256-uzKaCizQJ00FUZ1hxmfAYuBpkNcuEl7i36jeZPARnRY="
+PYBIND11 = "https://github.com/pybind/pybind11/archive/v2.12.0.zip"
+SPOKE = (
+    (BCR + "lz4/1.9.4/patches/module_dot_bazel.patch",),
+    "57c193f93f7fce3b03ddcebb989e2a549a0e911e156655e7a5797a6ff14a23f6",
+    "",
+)
+
+
+# An archive sha256 no repository of the all_repos dumps declares.
+OWN_SHA = "abcdef0123456789" * 4
+
+
+def with_generated_archive(archive_hash, patch_integrity):
+    """The Bazel 9 all_repos dump with pybind11's generated http_archive
+    given the spec line archive_hash and a remote patch of
+    patch_integrity."""
+    old = '  strip_prefix = "pybind11-2.12.0",\n'
+    text = dump(9, "all_repos")
+    assert text.count(old) == 1
+    return text.replace(
+        old,
+        old + '  ' + archive_hash + ',\n'
+        '  remote_patches = {"https://x.invalid/fix.patch": "'
+        + patch_integrity + '"},\n',
+    )
+
+
+class AllRepos(unittest.TestCase):
+    """declared_entries over show_repo --all_repos: modules and the
+    repositories extensions and use_repo_rule generate alike."""
+
+    def test_every_download_of_every_repository_is_declared(self):
+        for v in VERSIONS:
+            with self.subTest(bazel=v):
+                self.assertEqual(
+                    declared(dump(v, "all_repos")),
+                    {((u,), h, "") for h, u in ZLIB.items()}
+                    | {TWO_URLS, SPOKE},
+                )
+
+    def test_generated_repositories_are_told_by_their_original_name(self):
+        for v in VERSIONS:
+            with self.subTest(bazel=v):
+                generated = {
+                    b["canonical"]
+                    for b in am.parse_blocks(dump(v, "all_repos"))
+                    if b["generated"]
+                }
+                self.assertIn("helper++ext+spoke", generated)
+                self.assertIn("helper++ext+versions", generated)
+                self.assertNotIn("zlib+", generated)
+                self.assertNotIn("helper+", generated)
+
+    def test_a_generated_archive_without_sha256_is_skipped(self):
+        # pybind11's http_archive names urls and no integrity.
+        for v in VERSIONS:
+            with self.subTest(bazel=v):
+                text = dump(v, "all_repos")
+                (pybind11,) = [
+                    b for b in am.parse_blocks(text)
+                    if (b["canonical"] or "").endswith("+pybind11")
+                ]
+                urls, sha256, _ = pybind11["archive"]
+                self.assertTrue(urls)
+                self.assertIsNone(sha256)
+                self.assertNotIn(
+                    urls[0], {u for us, _, _ in declared(text) for u in us}
+                )
+
+    def test_a_generated_archive_and_its_patch_are_declared_together(self):
+        self.assertTrue(
+            {((PYBIND11,), ZLIB_SHA, ""),
+             (("https://x.invalid/fix.patch",), ZLIB_SHA, "")}
+            <= declared(with_generated_archive(
+                f'integrity = "{ZLIB_INTEGRITY}"', ZLIB_INTEGRITY
+            ))
+        )
+
+    def test_a_generated_repository_with_an_incomplete_download_skipped(self):
+        urls = {
+            u for us, _, _ in declared(with_generated_archive(
+                f'integrity = "{ZLIB_INTEGRITY}"', "sha384-x"
+            ))
+            for u in us
+        }
+        self.assertNotIn(PYBIND11, urls)
+        self.assertNotIn("https://x.invalid/fix.patch", urls)
+
+    def test_a_module_without_sha256_is_refused(self):
+        text = dump(9, "all_repos").replace(
+            '  integrity = "' + ZLIB_INTEGRITY + '",\n', ""
+        )
+        self.assertNotIn("uzKaCiz", text)
         with self.assertRaises(SystemExit) as cm:
-            am.module_entries(REGISTRY_KEYS + ["zlib@1.3.1.bcr.3"])
-        self.assertIn("show_repo returned 3 blocks", str(cm.exception.code))
+            declared(text)
+        self.assertIn("module zlib+ (http_archive)", str(cm.exception.code))
+
+    def test_the_builtin_marker_makes_a_spec_without_a_rule_local(self):
+        blocks = am.parse_blocks(dump(9, "all_repos"))
+        (tools,) = [b for b in blocks if b["builtin"]]
+        self.assertEqual((tools["canonical"], tools["rule"]),
+                         ("bazel_tools", None))
+        for v in VERSIONS:
+            with self.subTest(bazel=v):
+                declared(dump(v, "all_repos"))
+
+    def test_a_spec_without_a_rule_or_the_marker_is_refused(self):
+        text = dump(9, "all_repos").replace(am.BUILTIN_MARKER, "Elsewhere: ")
+        self.assertNotIn(am.BUILTIN_MARKER, text)
+        with self.assertRaises(SystemExit) as cm:
+            declared(text)
+        self.assertIn("module bazel_tools (no rule)", str(cm.exception.code))
 
 
 class Derive(unittest.TestCase):
-    """derive() feeds the override pass into the manifest."""
+    """derive() asks one show_repo --all_repos and keeps what is observed."""
 
-    def test_override_archive_reaches_the_manifest(self):
-        graph = (
-            '{"key": "<root>", "dependencies": ['
-            '{"key": "flazel@_"}, {"key": "platforms@_"}]}'
-        )
+    def setUp(self):
+        self.saved = (am.bazel, am.observe)
 
-        def fake_bazel(*args):
-            if args[:2] == ("mod", "graph"):
-                return graph
-            return dump(9, "archive")
+    def tearDown(self):
+        am.bazel, am.observe = self.saved
 
-        am.bazel = fake_bazel
-        am.observe = lambda build_args: {SHA}
-        self.assertEqual(
-            am.derive([["//..."]]),
-            [{"urls": [URL], "sha256": SHA, "canonical_id": ""}],
-        )
-
-    def registry_graph(self, observed_per_group):
-        """derive() over the registry dump, each group observing its set."""
-        graph = '{"key": "<root>", "dependencies": [%s]}' % ", ".join(
-            '{"key": "%s"}' % k for k in REGISTRY_KEYS
-        )
+    def all_repos(self, observed_per_group, text=None):
+        text = dump(9, "all_repos") if text is None else text
 
         def fake_bazel(*args):
-            return graph if args[:2] == ("mod", "graph") else dump(
-                9, "registry"
-            )
+            if args[:3] != ("mod", "show_repo", "--all_repos"):
+                raise AssertionError(f"unexpected bazel call: {args}")
+            return text
 
         am.bazel = fake_bazel
         am.observe = lambda build_args: observed_per_group[build_args[0]]
 
-    def test_a_module_no_build_fetches_stays_out(self):
-        self.registry_graph({"//...": set(RULES_CC)})
-        manifest = am.derive([["//..."]])
-        self.assertEqual(
-            {e["sha256"] for e in manifest}, set(RULES_CC)
+    def refused(self, archive_hash):
+        self.all_repos(
+            {"//...": {OWN_SHA}},
+            with_generated_archive(archive_hash, "sha384-x"),
         )
-        for url in LIBPFM.values():
-            self.assertNotIn([url], [e["urls"] for e in manifest])
+        with self.assertRaises(SystemExit) as cm:
+            am.derive([["//..."]])
+        self.assertRegex(str(cm.exception.code), r"repository \S+\+pybind11 ")
+        self.assertIn("https://x.invalid/fix.patch names no sha256",
+                      str(cm.exception.code))
+
+    def test_a_fetched_skipped_repository_is_refused_naming_it(self):
+        self.refused(f'sha256 = "{OWN_SHA}"')
+
+    def test_an_uppercase_sha256_matches_the_observed_lowercase(self):
+        self.refused(f'sha256 = "{OWN_SHA.upper()}"')
+
+    def test_an_unfetched_skipped_repository_stays_out(self):
+        self.all_repos(
+            {"//...": {SPOKE[1]}},
+            with_generated_archive(f'sha256 = "{OWN_SHA}"', "sha384-x"),
+        )
+        self.assertEqual(
+            [e["sha256"] for e in am.derive([["//..."]])], [SPOKE[1]]
+        )
+
+    def test_an_unimported_spoke_reaches_the_manifest(self):
+        self.all_repos({"//...": {SPOKE[1]}})
+        self.assertEqual(
+            am.derive([["//..."]]),
+            [{"urls": list(SPOKE[0]), "sha256": SPOKE[1], "canonical_id": ""}],
+        )
+
+    def test_a_repository_no_build_fetches_stays_out(self):
+        self.all_repos({"//...": set(ZLIB)})
+        self.assertEqual(
+            {e["sha256"] for e in am.derive([["//..."]])}, set(ZLIB)
+        )
 
     def test_the_groups_observed_are_unioned(self):
-        self.registry_graph({"a": set(RULES_CC), "b": set(LZ4)})
-        both = am.derive([["a"], ["b"]])
+        self.all_repos({"a": set(ZLIB), "b": {SPOKE[1]}})
         self.assertEqual(
-            {e["sha256"] for e in both}, set(RULES_CC) | set(LZ4)
+            {e["sha256"] for e in am.derive([["a"], ["b"]])},
+            set(ZLIB) | {SPOKE[1]},
         )
         self.assertEqual(
-            {e["sha256"] for e in am.derive([["a"]])}, set(RULES_CC)
+            {e["sha256"] for e in am.derive([["a"]])}, set(ZLIB)
         )
 
 
@@ -299,7 +440,8 @@ class CheckStatus(unittest.TestCase):
         }
         self.handlers = {s: am.signal.getsignal(s) for s in am.SIGNALS}
         self.argv = sys.argv
-        am.bazel = answering('{"key": "<root>"}')
+        # show_repo answers with no repository, so nothing is declared.
+        am.bazel = answering("")
         am.observe = REAL_OBSERVE
         self.dir = tempfile.mkdtemp()
         self.path = os.path.join(self.dir, "flazel-archives.json")
@@ -374,7 +516,9 @@ class Write(unittest.TestCase):
         with open(target) as f:
             self.assertEqual(am.json.load(f), entries({SHA: URL}))
         self.assertEqual(stat.S_IMODE(os.stat(target).st_mode), 0o640)
-        self.assertEqual(os.listdir(os.path.dirname(target)), ["manifest.json"])
+        self.assertEqual(
+            os.listdir(os.path.dirname(target)), ["manifest.json"]
+        )
 
     def test_a_failed_write_leaves_the_old_file(self):
         with self.assertRaises(TypeError):

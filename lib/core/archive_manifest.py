@@ -5,21 +5,21 @@ for usage.
 The lockfile records every module of the resolution, also those resolved
 only for their version, and omits reproducible extensions, the root
 module's use_repo_rule repos and archive_override archives, so the tool asks
-Bazel instead of scraping ruleset sources:
+Bazel instead of scraping ruleset sources: one `bazel mod show_repo
+--all_repos` prints the spec of every repository of the current resolution,
+and each download it names is declared: the archive, remote patches and
+overlay files. A Bazel older than flazel's floor (lib/core/bazel-floor.nix),
+which brought `--all_repos`, is refused by the dev shell.
 
-1. `bazel mod graph --extension_info=all` lists every extension usage, with
-   its imported and unimported repos; use_repo_rule repos appear as usages of
-   a pseudo-extension. Imported repos are dumped per host module with
-   `show_repo --base_module`; each spec's canonical name reveals its
-   extension's canonical prefix.
-2. Unimported repos (hub-and-spoke spokes) are dumped by constructed
-   canonical name: prefix + internal name.
-3. Modules, from the registry or an override, are dumped by module key: an
-   archive with an integrity is kept with its remote patches and overlay
-   files, a local repository skipped, anything else refused.
+A repository's downloads are declared together, and only if each names
+urls and a sha256. A repository a module extension or use_repo_rule
+generates carries `_original_name` in its spec; one that falls short is
+skipped, and refused if a build downloads its archive, where the archive
+names a sha256. Any other is a module's: one that falls short is skipped if
+it is local, and refused otherwise, since the manifest could not make it
+offline.
 
-All of it comes from the current resolution, in O(modules + chunks) bazel
-calls. The declared set is cut down to what analyses of the build, one per
+The declared set is cut down to what analyses of the build, one per
 argument group, each in a probe output base, download into an empty
 repository cache; each probe's directories and server are removed on every
 exit. Every bazel call reads MODULE.bazel.lock and none writes it.
@@ -51,51 +51,26 @@ GROUP_SEPARATOR = "--and"
 # no other outcome's. update-locks.nix reads this line.
 DIFFERS = 3
 
+# Module repositories that fetch nothing.
+LOCAL_RULES = ("local_repository", "local_config_platform")
+
+# How Bazel 9 prints a repository it has no rule call for, such as
+# bazel_tools or an --override_repository target, both local.
+BUILTIN_MARKER = "Builtin or overridden repo located at: "
+
 # While a probe exists, a signal is recorded instead of raised (see
 # on_signal), so that nothing can interrupt the probe's cleanup.
 deferred = {"active": False, "signum": None, "child": None}
 
 
-def run_bazel(*args):
-    return subprocess.run(
+def bazel(*args):
+    res = subprocess.run(
         ["bazel", *args], capture_output=True, text=True, check=False
     )
-
-
-def bazel(*args):
-    res = run_bazel(*args)
     if res.returncode != 0:
         sys.stderr.write(res.stderr)
         sys.exit(f"bazel {' '.join(args[:2])}... failed")
     return res.stdout
-
-
-def show_repo(*args):
-    return run_bazel("mod", "show_repo", LOCKFILE, *args)
-
-
-def show_visible_repos(base, chunk):
-    """show_repo for the (ext, name) pairs a module can see: those pairs,
-    their blocks and the extensions of the pairs it cannot see.
-
-    The graph also lists the repos of a non-root module's dev-dependency
-    extension usages, which Bazel ignores; those repos are not visible from
-    the module, are never created and have nothing to fetch.
-    """
-    hidden = set()
-    while chunk:
-        res = show_repo(*base, *["@" + name for _, name in chunk])
-        if res.returncode == 0:
-            return chunk, parse_blocks(res.stdout), hidden
-        invisible = set(
-            re.findall(r"No repo visible as (\S+) from", res.stderr)
-        )
-        if not invisible:
-            sys.stderr.write(res.stderr)
-            sys.exit("bazel mod show_repo... failed")
-        hidden |= {ext for ext, name in chunk if name in invisible}
-        chunk = [(ext, name) for ext, name in chunk if name not in invisible]
-    return [], [], hidden
 
 
 def sri_hex(integrity):
@@ -131,7 +106,10 @@ def parse_blocks(dump):
     blocks = []
     for block in re.split(r"^## ", dump, flags=re.M)[1:]:
         rule = re.search(r"^(\w+)\($", block, re.M)
-        name = re.search(r'^  name = "([^"]+)"', block, re.M)
+        # A spec without a rule call names its repository in the heading.
+        name = re.search(r'^  name = "([^"]+)"', block, re.M) or re.match(
+            r"@@([^:\s]+):", block
+        )
         sha = re.search(r'^  sha256 = "([^"]+)"', block, re.M)
         sri = re.search(r'^  integrity = "([^"]+)"', block, re.M)
         digest = sha.group(1) if sha else (
@@ -156,6 +134,12 @@ def parse_blocks(dump):
         blocks.append({
             "rule": rule.group(1) if rule else None,
             "canonical": name.group(1) if name else None,
+            "generated": bool(
+                re.search(r"^  _original_name = ", block, re.M)
+            ),
+            "builtin": bool(
+                re.search("^" + re.escape(BUILTIN_MARKER), block, re.M)
+            ),
             "archive": download(
                 tuple(source_urls(block)), digest, canonical_id
             ),
@@ -164,130 +148,50 @@ def parse_blocks(dump):
     return blocks
 
 
-def chunked(seq, n=200):
-    for i in range(0, len(seq), n):
-        yield seq[i:i + n]
-
-
-def walk_graph(graph):
-    """The extension usages per module key, deduplicated (the graph repeats
-    a module wherever it appears in the dependency tree), and the key of
-    every module but the root."""
-    modules = {}
-    keys = set()
-
-    def walk(node):
-        key = node.get("key")
-        if key and key != "<root>":
-            keys.add(key)
-        usages = node.get("extensionUsages")
-        if key and usages and key not in modules:
-            modules[key] = [
-                {
-                    "ext": u["key"],
-                    "used": u.get("used_repos", []),
-                    "unused": u.get("unused_repos", []),
-                }
-                for u in usages
-            ]
-        for dep in node.get("dependencies", []):
-            walk(dep)
-
-    walk(graph)
-    return modules, sorted(keys)
-
-
 def complete(d):
     """Whether a download names a url and a sha256."""
     urls, sha256, _ = d
     return bool(urls and all(urls) and sha256)
 
 
-def extension_entries(modules):
-    """The download of every archive the extension repos declare."""
+def declared_entries(blocks):
+    """(every download the repositories declare, the generated repositories
+    skipped for an incomplete download); see the module docstring."""
     entries = set()
-    prefixes = {}  # extension key -> canonical prefix
-    dev_usages = set()  # (module key, extension key) Bazel ignores
-
-    # Pass 1: imported repos, per host module; blocks come back in argument
-    # order, which associates each canonical name with its extension.
-    for mod_key, usages in modules.items():
-        order = [(u["ext"], name) for u in usages for name in u["used"]]
-        if not order:
-            continue
-        base = [] if mod_key == "<root>" else [f"--base_module={mod_key}"]
-        for chunk_start in range(0, len(order), 200):
-            chunk, blocks, hidden = show_visible_repos(
-                base, order[chunk_start:chunk_start + 200]
-            )
-            dev_usages |= {(mod_key, ext) for ext in hidden}
-            if len(blocks) != len(chunk):
-                sys.exit(
-                    f"show_repo returned {len(blocks)} blocks "
-                    f"for {len(chunk)} repos (module {mod_key})"
-                )
-            for (ext, _), block in zip(chunk, blocks):
-                if block["canonical"]:
-                    # "rules_rust++i2+rrc__x" -> "rules_rust++i2+".
-                    canonical = block["canonical"]
-                    cut = canonical.rfind("+")
-                    prefixes[ext] = canonical[:cut + 1]
-                if complete(block["archive"]):
-                    entries.add(block["archive"])
-
-    # Pass 2: unimported repos (spokes) by constructed canonical name.
-    spokes = []
-    for mod_key, usages in modules.items():
-        for u in usages:
-            if not u["unused"] or (mod_key, u["ext"]) in dev_usages:
-                continue
-            prefix = prefixes.get(u["ext"])
-            if prefix is None:
-                sys.exit(
-                    f"extension {u['ext']} has unimported repos but no "
-                    "imported one to derive its canonical prefix from "
-                    "(use_repo rename?)"
-                )
-            spokes += [prefix + name for name in u["unused"]]
-
-    for chunk in chunked(sorted(set(spokes))):
-        for block in parse_blocks(
-            bazel("mod", "show_repo", LOCKFILE, *["@@" + c for c in chunk])
-        ):
-            if complete(block["archive"]):
-                entries.add(block["archive"])
-    return entries
-
-
-def module_entries(keys):
-    """Every download the modules declare: archive, remote patches and
-    overlay files.
-
-    A local repository (a local_path_override, or a module flazel overrides)
-    has nothing to fetch. Anything else must be an archive whose every
-    download has a sha256, or the manifest cannot make it offline.
-    """
-    entries = set()
-    for chunk in chunked(keys):
-        blocks = parse_blocks(bazel("mod", "show_repo", LOCKFILE, *chunk))
-        if len(blocks) != len(chunk):
-            sys.exit(
-                f"show_repo returned {len(blocks)} blocks "
-                f"for {len(chunk)} modules"
-            )
-        for key, block in zip(chunk, blocks):
-            if block["rule"] == "local_repository":
-                continue
-            archive = block["rule"] in ("http_archive", "http_file")
-            downloads = [block["archive"], *block["extra"]]
-            if not (archive and all(map(complete, downloads))):
-                sys.exit(
-                    f"module {key} ({block['rule']}) is not supported "
-                    "offline: only an archive whose every download has a "
-                    "sha256 integrity is"
-                )
+    skipped = []
+    for block in blocks:
+        downloads = [block["archive"], *block["extra"]]
+        if all(map(complete, downloads)):
             entries.update(downloads)
-    return entries
+        elif block["generated"]:
+            skipped.append(block)
+        elif not (block["builtin"] or block["rule"] in LOCAL_RULES):
+            sys.exit(
+                f"module {block['canonical']} "
+                f"({block['rule'] or 'no rule'}) is not supported offline: "
+                "only an archive whose every download has a sha256 "
+                "integrity is"
+            )
+    return entries, skipped
+
+
+def refuse_fetched_skipped(skipped, observed):
+    """Exits if a build downloaded the archive of a skipped repository: the
+    offline build would fail on the download the manifest cannot hold."""
+    for block in skipped:
+        sha256 = block["archive"][1]
+        if sha256 and sha256.lower() in observed:
+            urls, _, _ = next(
+                d for d in [block["archive"], *block["extra"]]
+                if not complete(d)
+            )
+            missing = "sha256 integrity" if urls and all(urls) else "url"
+            sys.exit(
+                f"repository {block['canonical']} is fetched by the build "
+                "but not supported offline: its download "
+                f"{' '.join(filter(None, urls)) or '(no urls)'} names no "
+                f"{missing}"
+            )
 
 
 def probe_args(build_args, repository_cache):
@@ -472,20 +376,16 @@ def as_entry(d):
 def derive(build_arg_groups):
     """The manifest, from the current resolution and one observing build
     per argument group."""
-    graph = json.loads(
-        bazel("mod", "graph", LOCKFILE, "--extension_info=all",
-              "--output=json")
+    entries, skipped = declared_entries(
+        parse_blocks(bazel("mod", "show_repo", "--all_repos", LOCKFILE))
     )
-    modules, keys = walk_graph(graph)
-    entries = extension_entries(modules)
-    entries.update(module_entries(keys))
-    # The graph lists every repo a ruleset could create and every module
-    # the version resolution visited, and Bazel fetches them lazily, so
-    # crate_universe declares one repo per Cargo-lockfile crate while a
-    # build links a fraction.
+    # Every repo a ruleset could create is declared, and Bazel fetches them
+    # lazily, so crate_universe declares one repo per Cargo-lockfile crate
+    # while a build links a fraction.
     observed = set()
     for build_args in build_arg_groups:
         observed |= observe(build_args)
+    refuse_fetched_skipped(skipped, observed)
     return manifest_of(entries, observed)
 
 

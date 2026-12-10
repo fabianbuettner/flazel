@@ -5,6 +5,11 @@ module(
 bazel_dep(name = "rules_cc", version = "0.2.27")
 bazel_dep(name = "flazel")
 bazel_dep(name = "platforms", version = "1.0.0")
+bazel_dep(name = "helper")
+local_path_override(
+    module_name = "helper",
+    path = "helper",
+)
 
 local_path_override(
     module_name = "flazel",

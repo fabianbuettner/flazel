@@ -1,0 +1,67 @@
+## @@helper+:
+load("@@bazel_tools//tools/build_defs/repo:local.bzl", "local_repository")
+local_repository(
+  name = "helper+",
+  path = "helper",
+)
+
+## @@bazel_tools:
+Builtin or overridden repo located at: /scrubbed/install/8d0119a3ee60c8d2c3026a53866e6c39/embedded_tools
+
+## @@zlib+:
+load("@@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+http_archive(
+  name = "zlib+",
+  urls = ["https://github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.gz"],
+  integrity = "sha256-uzKaCizQJ00FUZ1hxmfAYuBpkNcuEl7i36jeZPARnRY=",
+  strip_prefix = "zlib-1.3.2",
+  remote_patches = {},
+  remote_file_urls = {"BUILD.bazel": ["https://bcr.bazel.build/modules/zlib/1.3.2/overlay/BUILD.bazel"], "MODULE.bazel": ["https://bcr.bazel.build/modules/zlib/1.3.2/overlay/MODULE.bazel"]},
+  remote_file_integrity = {"BUILD.bazel": "sha256-qiL2YEgx9fTrBt0w2VrcTMRgj7yVUayj8mpkuMZWWZc=", "MODULE.bazel": "sha256-cwPLh9gOQ48xMZT8ZA44R1qNM3uMcP9qByX1UjZWajM="},
+  remote_module_file_urls = ["https://bcr.bazel.build/modules/zlib/1.3.2/MODULE.bazel"],
+  remote_module_file_integrity = "sha256-cwPLh9gOQ48xMZT8ZA44R1qNM3uMcP9qByX1UjZWajM=",
+  remote_patch_strip = 0,
+)
+
+## @@+http_file+two_urls:
+load("@@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
+http_file(
+  name = "+http_file+two_urls",
+  _original_name = "two_urls",
+  sha256 = "11b71e04dd3a38a80a06ec92b77a99bcded6e91c008b3f613528262329b45e73",
+  urls = ["https://example.invalid/module_dot_bazel.patch", "https://bcr.bazel.build/modules/zlib/1.3.1.bcr.3/patches/module_dot_bazel.patch"],
+)
+
+## @@helper++ext+spoke:
+load("@@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
+http_file(
+  name = "helper++ext+spoke",
+  _original_name = "spoke",
+  sha256 = "57c193f93f7fce3b03ddcebb989e2a549a0e911e156655e7a5797a6ff14a23f6",
+  urls = ["https://bcr.bazel.build/modules/lz4/1.9.4/patches/module_dot_bazel.patch"],
+)
+
+## @@helper++ext+hub:
+load("@@helper+//:ext.bzl", "_hub")
+_hub(
+  name = "helper++ext+hub",
+  _original_name = "hub",
+)
+
+## @@helper++ext+versions:
+load("@@helper+//:ext.bzl", "_plain")
+_plain(
+  name = "helper++ext+versions",
+  _original_name = "versions",
+)
+
+## @@pybind11_bazel++internal_configure_extension+pybind11:
+load("@@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+http_archive(
+  name = "pybind11_bazel++internal_configure_extension+pybind11",
+  _original_name = "pybind11",
+  build_file = Label("@@pybind11_bazel+//:pybind11-BUILD.bazel"),
+  strip_prefix = "pybind11-2.12.0",
+  urls = ["https://github.com/pybind/pybind11/archive/v2.12.0.zip"],
+)
+

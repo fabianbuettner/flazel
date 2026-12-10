@@ -57,6 +57,10 @@
                 echo "FAIL: no downloads" >&2
                 exit 1
               }
+              grep -qxF '+    name = "lz4",' bazel-bin/downloads.txt || {
+                echo "FAIL: no file of helper's unimported spoke" >&2
+                exit 1
+              }
               grep -qx "flazel patch applied" bazel-bin/downloads.txt || {
                 echo "FAIL: the archive_override's patch was not applied" >&2
                 exit 1

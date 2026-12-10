@@ -15,6 +15,13 @@
   },
   {
     "urls": [
+      "https://bcr.bazel.build/modules/lz4/1.9.4/patches/module_dot_bazel.patch"
+    ],
+    "sha256": "57c193f93f7fce3b03ddcebb989e2a549a0e911e156655e7a5797a6ff14a23f6",
+    "canonical_id": ""
+  },
+  {
+    "urls": [
       "https://bcr.bazel.build/modules/rules_cc/0.2.27/patches/module_dot_bazel_version.patch"
     ],
     "sha256": "2c0d01afd9f01da60c6e155106b306b43dfeca22bbb0b6360b3fa3e77c855685",

@@ -176,6 +176,45 @@
         "recordedRepoMappingEntries": []
       }
     },
+    "@@helper+//:ext.bzl%ext": {
+      "general": {
+        "bzlTransitiveDigest": "ljfagl5VKOLk4cKTp0GqLAgtLF2QPolYNh963MyfGAg=",
+        "usagesDigest": "xV9Gc8x77ouzw/ihp6PJvREOjkQh7Sm/S5bvpuoUH94=",
+        "recordedFileInputs": {},
+        "recordedDirentsInputs": {},
+        "envVariables": {},
+        "generatedRepoSpecs": {
+          "spoke": {
+            "repoRuleId": "@@bazel_tools//tools/build_defs/repo:http.bzl%http_file",
+            "attributes": {
+              "sha256": "57c193f93f7fce3b03ddcebb989e2a549a0e911e156655e7a5797a6ff14a23f6",
+              "urls": [
+                "https://bcr.bazel.build/modules/lz4/1.9.4/patches/module_dot_bazel.patch"
+              ]
+            }
+          },
+          "hub": {
+            "repoRuleId": "@@helper+//:ext.bzl%_hub",
+            "attributes": {}
+          },
+          "versions": {
+            "repoRuleId": "@@helper+//:ext.bzl%_plain",
+            "attributes": {}
+          },
+          "devonly": {
+            "repoRuleId": "@@helper+//:ext.bzl%_plain",
+            "attributes": {}
+          }
+        },
+        "recordedRepoMappingEntries": [
+          [
+            "helper+",
+            "bazel_tools",
+            "bazel_tools"
+          ]
+        ]
+      }
+    },
     "@@pybind11_bazel+//:python_configure.bzl%extension": {
       "general": {
         "bzlTransitiveDigest": "VhEtmxw1yzb9rBZVsKTdti7p+nDM/Fv1p9TmKdO45+Q=",

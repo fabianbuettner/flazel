@@ -9,6 +9,7 @@ cc_binary(
 genrule(
     name = "downloads",
     srcs = [
+        "@helper//:data",
         "@platforms//:flazel_patched",
         "@two_urls//file",
         "@with_canonical_id//file",

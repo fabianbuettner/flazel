@@ -281,11 +281,13 @@ mirror long gone), records what an extension could create rather than the
 few repos a build reads, omits extensions declaring `reproducible = True`
 outright (rules_rust's internal crates, such as tinyjson), and records
 neither the root module's `use_repo_rule` repos nor an `archive_override`'s
-archive. The dev shell ships `flazel-lock-archives`, which asks Bazel for the
-specs of all of these (module archives with their registry patches and
-overlay files included), analyzes the build against an empty repository
-cache, and keeps the archives that were fetched. Commit the manifest and wire
-it in:
+archive. The dev shell ships `flazel-lock-archives` for that. It asks Bazel for
+the spec of every repository of the resolution, in one `bazel mod show_repo
+--all_repos`; the dev shell refuses a Bazel older than 8.6, which brought it.
+Each archive a spec names is declared, a module's registry patches and overlay
+files included. The tool then analyzes the build against an empty repository
+cache and keeps the declared archives that were fetched. Commit the manifest
+and wire it in:
 
 ```nix
 caches = flazel.lib.mkBcrCaches {

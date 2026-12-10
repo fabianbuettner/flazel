@@ -1,0 +1,107 @@
+## @@helper+:
+# <builtin>
+local_repository(
+  name = "helper+",
+  path = "helper",
+)
+# Rule helper+ instantiated at (most recent call last):
+#   <builtin> in <toplevel>
+
+## @@bazel_tools:
+# <builtin>
+local_repository(
+  name = "bazel_tools",
+  path = "/scrubbed/install/c6594b8d2b4244968b665eda11b9d315/embedded_tools",
+)
+# Rule bazel_tools instantiated at (most recent call last):
+#   <builtin> in <toplevel>
+
+## @@local_config_platform:
+# <builtin>
+local_config_platform(
+  name = "local_config_platform",
+)
+# Rule local_config_platform instantiated at (most recent call last):
+#   <builtin> in <toplevel>
+
+## @@zlib+:
+# <builtin>
+http_archive(
+  name = "zlib+",
+  urls = ["https://github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.gz"],
+  integrity = "sha256-uzKaCizQJ00FUZ1hxmfAYuBpkNcuEl7i36jeZPARnRY=",
+  strip_prefix = "zlib-1.3.2",
+  remote_file_urls = {"BUILD.bazel": ["https://bcr.bazel.build/modules/zlib/1.3.2/overlay/BUILD.bazel"], "MODULE.bazel": ["https://bcr.bazel.build/modules/zlib/1.3.2/overlay/MODULE.bazel"]},
+  remote_file_integrity = {"BUILD.bazel": "sha256-qiL2YEgx9fTrBt0w2VrcTMRgj7yVUayj8mpkuMZWWZc=", "MODULE.bazel": "sha256-cwPLh9gOQ48xMZT8ZA44R1qNM3uMcP9qByX1UjZWajM="},
+  remote_module_file_urls = ["https://bcr.bazel.build/modules/zlib/1.3.2/MODULE.bazel"],
+  remote_module_file_integrity = "sha256-cwPLh9gOQ48xMZT8ZA44R1qNM3uMcP9qByX1UjZWajM=",
+  remote_patches = {},
+  remote_patch_strip = 0,
+)
+# Rule zlib+ instantiated at (most recent call last):
+#   <builtin> in <toplevel>
+# Rule http_archive defined at (most recent call last):
+#   /scrubbed/72754037c73788fdc1f36cd3dc28dc91/external/bazel_tools/tools/build_defs/repo/http.bzl:431:31 in <toplevel>
+
+## @@+_repo_rules+two_urls:
+# <builtin>
+http_file(
+  name = "+_repo_rules+two_urls",
+  _original_name = "two_urls",
+  sha256 = "11b71e04dd3a38a80a06ec92b77a99bcded6e91c008b3f613528262329b45e73",
+  urls = ["https://example.invalid/module_dot_bazel.patch", "https://bcr.bazel.build/modules/zlib/1.3.1.bcr.3/patches/module_dot_bazel.patch"],
+)
+# Rule +_repo_rules+two_urls instantiated at (most recent call last):
+#   <builtin> in <toplevel>
+# Rule http_file defined at (most recent call last):
+#   /scrubbed/72754037c73788fdc1f36cd3dc28dc91/external/bazel_tools/tools/build_defs/repo/http.bzl:522:28 in <toplevel>
+
+## @@helper++ext+spoke:
+# <builtin>
+http_file(
+  name = "helper++ext+spoke",
+  _original_name = "spoke",
+  sha256 = "57c193f93f7fce3b03ddcebb989e2a549a0e911e156655e7a5797a6ff14a23f6",
+  urls = ["https://bcr.bazel.build/modules/lz4/1.9.4/patches/module_dot_bazel.patch"],
+)
+# Rule helper++ext+spoke instantiated at (most recent call last):
+#   <builtin> in <toplevel>
+# Rule http_file defined at (most recent call last):
+#   /scrubbed/72754037c73788fdc1f36cd3dc28dc91/external/bazel_tools/tools/build_defs/repo/http.bzl:522:28 in <toplevel>
+
+## @@helper++ext+hub:
+# <builtin>
+_hub(
+  name = "helper++ext+hub",
+  _original_name = "hub",
+)
+# Rule helper++ext+hub instantiated at (most recent call last):
+#   <builtin> in <toplevel>
+# Rule _hub defined at (most recent call last):
+#   /scrubbed/72754037c73788fdc1f36cd3dc28dc91/external/helper+/ext.bzl:10:23 in <toplevel>
+
+## @@helper++ext+versions:
+# <builtin>
+_plain(
+  name = "helper++ext+versions",
+  _original_name = "versions",
+)
+# Rule helper++ext+versions instantiated at (most recent call last):
+#   <builtin> in <toplevel>
+# Rule _plain defined at (most recent call last):
+#   /scrubbed/72754037c73788fdc1f36cd3dc28dc91/external/helper+/ext.bzl:15:25 in <toplevel>
+
+## @@pybind11_bazel++extension+pybind11:
+# <builtin>
+http_archive(
+  name = "pybind11_bazel++extension+pybind11",
+  _original_name = "pybind11",
+  urls = ["https://github.com/pybind/pybind11/archive/v2.11.1.zip"],
+  strip_prefix = "pybind11-2.11.1",
+  build_file = "@@pybind11_bazel+//:pybind11.BUILD",
+)
+# Rule pybind11_bazel++extension+pybind11 instantiated at (most recent call last):
+#   <builtin> in <toplevel>
+# Rule http_archive defined at (most recent call last):
+#   /scrubbed/72754037c73788fdc1f36cd3dc28dc91/external/bazel_tools/tools/build_defs/repo/http.bzl:431:31 in <toplevel>
+
