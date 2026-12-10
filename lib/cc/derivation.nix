@@ -20,8 +20,8 @@
   src,
   bazelCommand,
   installPhase,
-  # Bazel package to use (defaults to latest stable)
-  bazel ? pkgs.bazel,
+  # Bazel package to use; ../core/default-bazel.nix names the default.
+  bazel ? import ../core/default-bazel.nix pkgs,
   # See lib/core/derivation.nix.
   lockFile ? null,
   # Bazel module name -> source path; see lib/core/derivation.nix.

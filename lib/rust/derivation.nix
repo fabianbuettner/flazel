@@ -20,7 +20,7 @@
   src,
   bazelCommand,
   installPhase,
-  bazel ? pkgs.bazel,
+  bazel ? import ../core/default-bazel.nix pkgs,
   # See lib/core/derivation.nix.
   lockFile ? null,
   # Bazel module name -> source path; see lib/core/derivation.nix.

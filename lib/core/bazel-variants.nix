@@ -1,10 +1,11 @@
-# One entry per Bazel version a project is built with: the default pkgs.bazel
-# with the project's own MODULE.bazel.lock, and every version of
-# bazel-versions.nix with its lockfile under locks/ (see update-locks.nix).
+# One entry per Bazel version a project is built with: the default
+# (default-bazel.nix) with the project's own MODULE.bazel.lock, and every
+# version of bazel-versions.nix with its lockfile under locks/ (see
+# update-locks.nix).
 { pkgs, root }:
 {
   default = {
-    bazel = pkgs.bazel;
+    bazel = import ./default-bazel.nix pkgs;
     suffix = "";
     lockFile = root + "/MODULE.bazel.lock";
     archives = root + "/flazel-archives.json";

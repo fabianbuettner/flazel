@@ -19,7 +19,7 @@ cc_library(
     additional_compiler_inputs = [":generated"],
 )
 
-# Bazel 7's native cc_binary has no additional_compiler_inputs.
+# Bazel 8's builtin cc_binary has no additional_compiler_inputs.
 cc_library(
     name = "main",
     srcs = ["embed.cc"],

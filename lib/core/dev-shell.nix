@@ -13,8 +13,8 @@
 {
   pkgs,
   caches,
-  # Bazel package to use (defaults to latest stable)
-  bazel ? pkgs.bazel,
+  # Bazel package to use; default-bazel.nix names the default.
+  bazel ? import ./default-bazel.nix pkgs,
   # Bazel module name -> source path; see lib/core/derivation.nix.
   moduleOverrides ? { },
   # --lockfile_mode for every command; bazelVariants sets "off" for a version
@@ -35,6 +35,7 @@ let
   inherit (import ./derivation.nix) mkFlazelDepsSetup;
   inherit (import ./constants.nix) nixDepsDir;
 in
+assert import ./bazel-floor.nix pkgs bazel;
 pkgs.mkShell {
   packages = [
     bazel

@@ -22,8 +22,8 @@
   defaultToolchain ? null,
   hostToolchain ? null,
   caches,
-  # Bazel package to use (defaults to latest stable)
-  bazel ? pkgs.bazel,
+  # Bazel package to use; ../core/default-bazel.nix names the default.
+  bazel ? import ../core/default-bazel.nix pkgs,
   # Bazel module name -> source path; see lib/core/derivation.nix.
   moduleOverrides ? { },
   # See lib/core/dev-shell.nix.

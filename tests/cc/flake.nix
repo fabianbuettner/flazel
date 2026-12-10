@@ -852,7 +852,7 @@
             ext=$(bazel info output_base)/external
             includes() {
               local attrs
-              attrs=$(find "$ext" -maxdepth 2 -path "*[+~]$1_default/package_attrs.bzl" | head -1)
+              attrs=$(find "$ext" -maxdepth 2 -path "*+$1_default/package_attrs.bzl" | head -1)
               [ -n "$attrs" ] || { echo "?"; return; }
               sed -n 's/^INCLUDES = //p' "$attrs"
             }

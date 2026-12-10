@@ -247,7 +247,7 @@ nix develop -c bazel run //:crate_vendor
 ```
 
 rules_rust calls the generated `crate_repositories()` from a WORKSPACE file.
-flazel disables WORKSPACE, so wrap it in a module extension:
+Bazel 8 and later disable WORKSPACE, so wrap it in a module extension:
 
 ```starlark
 # crates_vendor_extension.bzl
@@ -387,13 +387,13 @@ perl it downloads, also in the dev shell. Complete working example:
 
 ## Bazel versions
 
-flazel works with Bazel 7, 8 and 9. `pkgs.bazel` is the default; pick another
+flazel works with Bazel 8.6 or later. `pkgs.bazel_9` is the default; pick another
 with the `bazel` argument of `mkDevShell` and `mkDerivation`:
 
 ```nix
 devShells.default = flazel.lib.cc.mkDevShell {
   inherit pkgs caches;
-  bazel = pkgs.bazel_9;
+  bazel = pkgs.bazel_8;
   toolchains.default = cfg;
 };
 ```
@@ -636,7 +636,7 @@ build:clang-check --process_headers_in_dependencies
 - `--process_headers_in_dependencies` is what makes `bazel build` run the
   header-parse actions, for the requested targets and everything they depend
   on. Without it `parse_headers` creates the actions and nothing requests them,
-  on Bazel 7, 8 and 9 alike.
+  on Bazel 8 and 9 alike.
 - `module_maps` is enabled whenever the toolchain is clang, as in rules_cc's
   own clang toolchain. It adds no flag; it has Bazel write a `.cppmap` per
   target, which the two features above read.
@@ -1033,10 +1033,8 @@ flazel reaches every consumer the same way.
 ### Repositories and offline archives (`archives`)
 
 A non-module **repository** (anything declared in `MODULE.bazel` via
-`use_repo_rule`: `http_archive`, `http_file`) is not a module override.
-`--override_repository` cannot redirect it: a `use_repo_rule` repo's canonical
-name is `_main~_repo_rules~<name>`, which the flag does not match. Declare the
-repo in `MODULE.bazel` the normal way (with its `integrity`/`build_file`);
+`use_repo_rule`: `http_archive`, `http_file`) is not a module override. Declare
+it in `MODULE.bazel` the normal way (with its `integrity`/`build_file`);
 `flazel-lock-archives` puts its archive in the manifest, as it does an
 `archive_override`'s (see
 [The archives a build fetches](#the-archives-a-build-fetches)).

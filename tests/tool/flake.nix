@@ -24,9 +24,24 @@
 
         # The default Bazel and every other supported version, each with its own
         # lockfile (nix run .#update-locks regenerates locks/).
-        variants = flazel.lib.bazelVariants {
+        supported = flazel.lib.bazelVariants {
           inherit pkgs;
           root = ./.;
+        };
+        # The floor's Bazel again under another name, so the update-locks tests
+        # sequence over two lock shells however many versions flazel supports.
+        floor = builtins.head (
+          builtins.sort (
+            a: b: pkgs.lib.versionOlder supported.${a}.bazel.version supported.${b}.bazel.version
+          ) (builtins.attrNames (removeAttrs supported [ "default" ]))
+        );
+        variants = supported // {
+          second = supported.${floor} // {
+            suffix = "-second";
+            lockFile = ./locks/second.lock;
+            archives = ./locks/second.archives.json;
+            lockOverride = ./locks/second.lock;
+          };
         };
         cachesFor =
           servedArchives: variant:
@@ -322,8 +337,9 @@
                 + ''
                   printf '%s\n' "$*" >> "$RECORD"
                   # Where it runs, the tree or a variant's namespace, and which
-                  # lock is live: the committed one it equals when checking,
-                  # its format when updating.
+                  # lock is live: when checking, the default's if it equals the
+                  # committed one, a variant's if it is that file (two variants'
+                  # locks may be equal); its format when updating.
                   where=ns
                   [ "$(readlink /proc/self/ns/mnt)" != "$TREE_MNTNS" ] || where=tree
                   # What the app passes its shells stays out of Bazel's client env.
@@ -332,8 +348,9 @@
                   if [ "$1" = --check ]; then
                     live=other
                     cmp -s MODULE.bazel.lock "$PRISTINE/MODULE.bazel.lock" && live=default
+                    here=$(stat -L -c %d:%i MODULE.bazel.lock 2>/dev/null) || here=
                     for shell in ${toString lockShells}; do
-                      cmp -s MODULE.bazel.lock "$PRISTINE/locks/$shell.lock" && live=$shell
+                      [ -n "$here" ] && [ "$here" = "$(stat -c %d:%i locks/$shell.lock 2>/dev/null)" ] && live=$shell
                     done
                     printf '%s %s\n' $where $live >> "$LIVE"
                   else
@@ -662,7 +679,8 @@
                   fi
                 done
               done
-              installs=$(ls -d $HOME/.cache/bazel/_bazel_*/install/* $TMPDIR/our/install/* 2>/dev/null | wc -l)
+              # One directory per installation, beside its <md5>.lock file.
+              installs=$(ls -d $HOME/.cache/bazel/_bazel_*/install/*/ $TMPDIR/our/install/*/ 2>/dev/null | wc -l)
               echo "install bases on disk: $installs"
               [ "$installs" -le 1 ] || {
                 echo "FAIL: a variant's Bazel was installed on disk" >&2
@@ -736,7 +754,7 @@
         checks =
           pkgs.lib.mapAttrs' (
             _: variant: pkgs.lib.nameValuePair "nix_tool${variant.suffix}" (mkToolCheck variant)
-          ) variants
+          ) supported
           // {
             update-locks = mkUpdateLocksCheck {
               name = "flazel-update-locks";
@@ -1878,7 +1896,7 @@
             };
           };
 
-        # Manual exploration: nix develop (or .#bazel8, ...), then `bazel build //...`.
+        # Manual exploration: nix develop (or .#<version>), then `bazel build //...`.
         devShells = builtins.mapAttrs (_: mkShell [ ]) variants;
 
         # nix run .#update-locks regenerates locks/ (run in this directory).

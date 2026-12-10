@@ -86,7 +86,7 @@ pkgs.rustPlatform.buildRustPackage {
   };
   sourceRoot = "${if stripPrefix == "" then "." else stripPrefix}/crate_universe";
   # vendor mode parses `bazel info release` assuming the official "release
-  # X.Y.Z" format; nix-built bazel reports "7.6.0- (@non-git)" (bazel's own
+  # X.Y.Z" format; nix-built bazel reports "X.Y.Z- (@non-git)" (bazel's own
   # non-git stamping, pinned by nixpkgs for determinism) and the parse panics
   # the whole vendor run. Lenient-parse patch; drop once upstream accepts an
   # equivalent fix.

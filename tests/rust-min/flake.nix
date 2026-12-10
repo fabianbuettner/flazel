@@ -84,7 +84,7 @@
             '';
           };
 
-        # Manual exploration: nix develop (or .#bazel8, ...), then `bazel build //...`.
+        # Manual exploration: nix develop (or .#<version>), then `bazel build //...`.
         mkShell =
           variant:
           flazel.lib.rust.mkDevShell {

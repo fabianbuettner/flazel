@@ -209,6 +209,40 @@
                 touch $out
               '';
 
+          # The dev shell and the derivation refuse a Bazel older than flazel's
+          # floor and take one at it.
+          bazel-floor =
+            let
+              fakeBazel = version: pkgs.writeShellScriptBin "bazel" "" // { inherit version; };
+              caches = coreLib.mkBcrCaches {
+                inherit pkgs;
+                lockFile = { };
+                archives = [ ];
+              };
+              shell =
+                version:
+                coreLib.mkFlazelDevShell {
+                  inherit pkgs caches;
+                  bazel = fakeBazel version;
+                };
+              derivation =
+                version:
+                coreLib.mkFlazelDerivation {
+                  inherit pkgs caches;
+                  bazel = fakeBazel version;
+                  name = "bazel-floor";
+                  src = ./.;
+                  bazelCommand = "build //...";
+                  installPhase = "";
+                };
+              evaluates = drv: (builtins.tryEval drv.drvPath).success;
+            in
+            assert !evaluates (shell "8.5.1");
+            assert !evaluates (derivation "8.5.1");
+            assert evaluates (shell "8.6.0");
+            assert evaluates (derivation "8.6.0");
+            pkgs.runCommand "flazel-bazel-floor-test" { } "touch $out";
+
           # bubblewrap is Linux-only, and other build platforms keep Bazel as is.
           bazel-with-usr-bin-env-darwin =
             let

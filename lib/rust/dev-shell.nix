@@ -18,7 +18,7 @@
   # null lets flazel decide; see lib/cc/bazelrc.nix.
   defaultCcToolchain ? null,
   hostCcToolchain ? null,
-  bazel ? pkgs.bazel,
+  bazel ? import ../core/default-bazel.nix pkgs,
   # Bazel module name -> source path; see lib/core/derivation.nix.
   moduleOverrides ? { },
   # See lib/core/dev-shell.nix.

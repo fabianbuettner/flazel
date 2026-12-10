@@ -228,10 +228,9 @@ def extension_entries(modules):
                 )
             for (ext, _), block in zip(chunk, blocks):
                 if block["canonical"]:
-                    # "rules_rust~~i2~rrc__x" -> "rules_rust~~i2~"; Bazel 8
-                    # separates with "+" instead of "~".
+                    # "rules_rust++i2+rrc__x" -> "rules_rust++i2+".
                     canonical = block["canonical"]
-                    cut = max(canonical.rfind("~"), canonical.rfind("+"))
+                    cut = canonical.rfind("+")
                     prefixes[ext] = canonical[:cut + 1]
                 if complete(block["archive"]):
                     entries.add(block["archive"])

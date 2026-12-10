@@ -167,7 +167,7 @@
   "moduleExtensions": {
     "//:crates_vendor_extension.bzl%crates": {
       "general": {
-        "bzlTransitiveDigest": "6VUstoyFJ86Wq3W6CD3b+Ay8v/R4VZGrJew3O0ANZlM=",
+        "bzlTransitiveDigest": "jtJtOZSRzFcKjHnTmhK51Q/HqNdEosY2FzBTOajQbtk=",
         "usagesDigest": "28ANJWVxxAy09tqeC0RKgsRrRsf2GKn4jJdcQb/JOoA=",
         "recordedFileInputs": {},
         "recordedDirentsInputs": {},

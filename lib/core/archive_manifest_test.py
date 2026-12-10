@@ -6,8 +6,7 @@ testdata/show_repo/bazel<N>-<case>.txt is `bazel mod show_repo flazel@_
 platforms@_` from tests/archive-override, flazel being a local_path_override
 and platforms overridden as <case> says, recorded unedited but for scrubbed
 local paths. The remote_patches case names an unresolvable patch URL, which
-show_repo prints without fetching. Bazel 7's archive_override has no
-remote_patches, so that case exists for 8 and 9 only.
+show_repo prints without fetching.
 
 testdata/show_repo/bazel<N>-registry.txt is `bazel mod show_repo` of the
 registry modules REGISTRY_KEYS from tests/fetched-modules, scrubbed alike.
@@ -27,7 +26,7 @@ spec.loader.exec_module(am)
 # Some tests replace observe; this is the one archive_manifest.py defines.
 REAL_OBSERVE = am.observe
 
-VERSIONS = (7, 8, 9)
+VERSIONS = (8, 9)
 KEYS = ["flazel@_", "platforms@_"]
 URL = ("https://github.com/bazelbuild/platforms/releases/download/1.0.0/"
        "platforms-1.0.0.tar.gz")
@@ -122,7 +121,7 @@ class OverrideEntries(unittest.TestCase):
     def test_remote_patches_kept_also_with_the_archive_bytes(self):
         # The recorded patch names the archive's own integrity.
         patch = "https://example.invalid/fix.patch"
-        for v in (8, 9):
+        for v in VERSIONS:
             with self.subTest(bazel=v):
                 self.assertEqual(
                     self.entries(dump(v, "remote_patches")),
@@ -145,16 +144,6 @@ class OverrideEntries(unittest.TestCase):
         )
         self.assertIn("sha384-", text)
         self.refused(text)
-
-    def test_empty_download_attributes_accepted(self):
-        # How Bazel 7 prints a registry module's spec.
-        text = dump(7, "archive").replace(
-            '  strip_prefix = "",\n',
-            '  strip_prefix = "",\n  remote_file_urls = {},\n'
-            "  remote_patches = {},\n",
-        )
-        self.assertIn("remote_patches = {}", text)
-        self.assertEqual(self.entries(text), {ARCHIVE})
 
 
 class Downloads(unittest.TestCase):

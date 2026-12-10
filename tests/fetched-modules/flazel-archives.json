@@ -57,23 +57,30 @@
   },
   {
     "urls": [
-      "https://bcr.bazel.build/modules/rules_shell/0.2.0/patches/module_dot_bazel_version.patch"
+      "https://bcr.bazel.build/modules/rules_shell/0.6.1/patches/module_dot_bazel_version.patch"
     ],
-    "sha256": "6efdc315d59e20d35a1ca5a4cb01503e0eda566087648d8e65c733e27840064c",
+    "sha256": "5f0700eaa9a33770aae4ae8b06bec8e433f518eb50711378c8cd3a5d7854ff2d",
     "canonical_id": ""
   },
   {
     "urls": [
-      "https://bcr.bazel.build/modules/zlib/1.3.1.bcr.3/patches/add_build_file.patch"
+      "https://bcr.bazel.build/modules/rules_swift/3.1.2/patches/module_dot_bazel_version.patch"
     ],
-    "sha256": "1387113ca60c92603025ac95a9d1f3b1218ae44c253248e98849accc64f78f82",
+    "sha256": "4386831f878dc47f89103c2359aa36b880391cdcf05b7d0758d01a807b70198c",
     "canonical_id": ""
   },
   {
     "urls": [
-      "https://bcr.bazel.build/modules/zlib/1.3.1.bcr.3/patches/module_dot_bazel.patch"
+      "https://bcr.bazel.build/modules/zlib/1.3.1.bcr.5/patches/add_build_file.patch"
     ],
-    "sha256": "11b71e04dd3a38a80a06ec92b77a99bcded6e91c008b3f613528262329b45e73",
+    "sha256": "49d6e28aa38a37d75c7abc7c13e9850b63ddfd0d8ab8bebbff7fb9d16c4224b7",
+    "canonical_id": ""
+  },
+  {
+    "urls": [
+      "https://bcr.bazel.build/modules/zlib/1.3.1.bcr.5/patches/module_dot_bazel.patch"
+    ],
+    "sha256": "967ea2597bb7ef445c940d1ec41cd4d986e807ab03227efa96c03390d5d6baf9",
     "canonical_id": ""
   },
   {
@@ -120,9 +127,9 @@
   },
   {
     "urls": [
-      "https://github.com/bazelbuild/rules_java/releases/download/8.5.1/rules_java-8.5.1.tar.gz"
+      "https://github.com/bazelbuild/rules_java/releases/download/9.1.0/rules_java-9.1.0.tar.gz"
     ],
-    "sha256": "1389206b2208c5f33a05dd96e51715b0855c480c082b7bb4889a8e07fcff536c",
+    "sha256": "4e1a28a25c2efa53500c928d22ceffbc505dd95b335a2d025836a293b592212f",
     "canonical_id": ""
   },
   {
@@ -141,16 +148,16 @@
   },
   {
     "urls": [
-      "https://github.com/bazelbuild/rules_pkg/releases/download/1.0.1/rules_pkg-1.0.1.tar.gz"
+      "https://github.com/bazelbuild/rules_shell/releases/download/v0.6.1/rules_shell-v0.6.1.tar.gz"
     ],
-    "sha256": "d20c951960ed77cb7b341c2a59488534e494d5ad1d30c4818c736d57772a9fef",
+    "sha256": "e6b87c89bd0b27039e3af2c5da01147452f240f75d505f5b6880874f31036307",
     "canonical_id": ""
   },
   {
     "urls": [
-      "https://github.com/bazelbuild/rules_shell/releases/download/v0.2.0/rules_shell-v0.2.0.tar.gz"
+      "https://github.com/bazelbuild/rules_swift/releases/download/3.1.2/rules_swift.3.1.2.tar.gz"
     ],
-    "sha256": "410e8ff32e018b9efd2743507e7595c26e2628567c42224411ff533b57d27c28",
+    "sha256": "5eff717c18bb513285b499add68f2331509cd4e411ff085e96a86b3342c1e5aa",
     "canonical_id": ""
   },
   {
@@ -169,9 +176,9 @@
   },
   {
     "urls": [
-      "https://github.com/protocolbuffers/protobuf/releases/download/v29.0-rc3/protobuf-29.0-rc3.zip"
+      "https://github.com/protocolbuffers/protobuf/releases/download/v33.4/protobuf-33.4.bazel.tar.gz"
     ],
-    "sha256": "537d1c4edb6cbfa96d98a021650e3c455fffcf80dbdcea7fe46cb356e6e9732d",
+    "sha256": "687e98a471973b5c5fd711750c40b8b82c0ade33f649db65e00b290f29345a2b",
     "canonical_id": ""
   }
 ]
