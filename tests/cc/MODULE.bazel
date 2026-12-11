@@ -25,6 +25,9 @@ nix_cc = use_extension("@flazel//bazel:nix_cc.bzl", "nix_cc")
 nix_cc.toolchain(name = "default")
 nix_cc.toolchain(name = "clang")
 nix_cc.toolchain(name = "musl")
+
+# A Windows toolchain a transition moves targets to (transition/BUILD.bazel).
+nix_cc.toolchain(name = "mingw64")
 nix_cc.package(name = "headers_probe")
 
 # One package with pkg-config modules, declared once per outcome (the pkgconfig_*
@@ -88,6 +91,7 @@ use_repo(
     "local_config_cc_clang",
     "local_config_cc_default",
     "local_config_cc_default_deps",
+    "local_config_cc_mingw64",
     "local_config_cc_musl",
     "ordera",
     "orderb",

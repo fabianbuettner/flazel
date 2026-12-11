@@ -19,6 +19,26 @@ cc_test(
     srcs = ["main.cc"],
 )
 
+# A C program whose linkopts name a C++ archive: links only if the runtime libraries follow linkopts.
+cc_library(
+    name = "cxx_len",
+    srcs = ["cxx_len.cc"],
+)
+
+filegroup(
+    name = "cxx_len_archive",
+    srcs = [":cxx_len"],
+    output_group = "archive",
+)
+
+cc_binary(
+    name = "fully_static_linkopt_archive",
+    srcs = ["linkopt_archive.c"],
+    additional_linker_inputs = [":cxx_len_archive"],
+    features = ["fully_static_link"],
+    linkopts = ["$(location :cxx_len_archive)"],
+)
+
 # A nixpkgs library reached through an intermediate cc_library, linked by
 # fully_static_binary from the objects the dynamic test links too.
 cc_library(

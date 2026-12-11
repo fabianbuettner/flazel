@@ -25,3 +25,14 @@ cc_binary(
     name = "float_cast_overflow",
     srcs = ["float_cast_overflow.c"],
 )
+
+# Its linkopt overrides the -fsanitize-link-c++-runtime a clang sanitizer link adds,
+# which would whole-archive a second operator new.
+cc_binary(
+    name = "replaces_new",
+    srcs = ["replaces_new.cc"],
+    linkopts = select({
+        "@rules_cc//cc/compiler:clang": ["-fno-sanitize-link-c++-runtime"],
+        "//conditions:default": [],
+    }),
+)

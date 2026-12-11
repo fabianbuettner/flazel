@@ -8,7 +8,7 @@ One `nix develop` gives you a hermetic compiler, linker and libc. One `bazel bui
 
 ### C/C++
 
-- **GCC or Clang**: GCC 13 or later for hosted toolchains (Clang links its libstdc++ too) unless you set `target.linkFlags`, and any Clang nixpkgs has. Pick your linker: mold, lld, gold, bfd.
+- **GCC or Clang**: GCC 13 or later for hosted toolchains (Clang links its libstdc++ too) unless you set `target.linkFlags` or `target.linkLibs`, and any Clang nixpkgs has. Pick your linker: mold, lld, gold, bfd.
 - **Static** (musl), **dynamic** (glibc), or **bare metal** (no libc). Your choice, one parameter.
 - **Cross-compilation**: x86_64, aarch64, riscv32, riscv64, mips64, arm, and 32- and 64-bit Windows (mingw-w64). All in one shell.
 - **Nixpkgs libraries**: `nixpkgsLibs = { openssl = pkgs.openssl; }` in Nix, `@openssl//:openssl` in Bazel. Transitive deps handled.
@@ -923,7 +923,7 @@ and `--host_features` does). On ELF only `static = true` and
 `-static`, or `-static-pie` under `"pie"`, `static = true` also when
 `target.linkFlags` replaces its own link flags, and a runtime or archive with
 absolute relocations makes that link fail loudly. Analysis refuses a driver
-`-static`, `--static` or `-static-pie` in `target.linkFlags` under every model;
+`-static`, `--static` or `-static-pie` in `target.linkFlags` or `target.linkLibs` under every model;
 it cannot see one passed through `linkopts`. Bare
 metal refuses `"pie"`: no startup code would relocate the executable. Under both
 models, as a rule on every target, flazel refuses shared libraries: both
@@ -1040,19 +1040,47 @@ posture (`libc = null`): set `target.freestanding = true`. A no-libc build also
 wants `--features=-stack_protector_strong` and no `-c opt` (its `fortify_source`),
 since both emit calls to libc symbols a freestanding link cannot resolve.
 
-A sanitizer is defined only where the toolchain's own link of a program needing its
+A sanitizer is supported only where the toolchain's own link of a program needing its
 runtime succeeds, probed when the toolchain is built, for a cross toolchain as for a
 native one; `toolchains/<name>/cc/sanitizer_probe.log` says why one is missing. A
 static toolchain has no `asan` or `tsan`, since a static ASan or TSan executable
 does not start. So mingw-w64, musl and bare metal go without, and i686 and 32-bit
-arm without `tsan`. The probe has not run on a Mach-O toolchain. Bazel ignores a
-request for a feature a toolchain does not define, so a target a transition moves to
-such a toolchain still builds; on mingw-w64 and musl the same flags passed as
-`--copt` and `--linkopt` fail its link. `float_cast_overflow` shares the UBSan
+arm without `tsan`. The probe has not run on a Mach-O toolchain. Bazel would ignore
+a request for a feature a toolchain does not define, so every toolchain defines every
+sanitizer, and a request for one it lacks fails analysis: the default-enabled marker
+`<name>_runtime_unavailable` and the requested `<name>` both provide `<name>_unsupported`.
+`--features` reaches every target configuration, a transition's included (the exec
+configuration takes `--host_features`), so a target a transition moves to such a
+toolchain fails too. The transition says what it means by dropping the sanitizers:
+
+```starlark
+load("@flazel//bazel/cc:sanitizers.bzl", "without_sanitizer_features")
+
+def _to_windows_impl(settings, attr):
+    return {
+        "//command_line_option:platforms": ["@local_config_cc_mingw64//:platform"],
+        "//command_line_option:features": without_sanitizer_features(
+            settings["//command_line_option:features"],
+        ),
+    }
+```
+
+with `//command_line_option:features` among its `inputs` and `outputs`, and
+`local_config_cc_mingw64` in the consumer's `use_repo(nix_cc, ...)`. On mingw-w64 and
+musl the same flags passed as `--copt` and `--linkopt` fail its link. `float_cast_overflow` shares the UBSan
 runtime; it is the check GCC's `-fsanitize=undefined` leaves out (clang's includes
 it), and like `ubsan` it does not recover. On clang every sanitizer link adds
 `-fsanitize-link-c++-runtime`, since its C driver otherwise leaves out ASan's
-`operator new` and `delete`.
+`operator new` and `delete`. A target's `linkopts` follow every link flag flazel
+passes, so one that replaces `operator new` itself takes that back with
+`-fno-sanitize-link-c++-runtime`. Only the runtime libraries follow them
+(`-lstdc++exp -lstdc++` on a hosted toolchain, then `-lm` on one that is neither static
+nor Windows; `-lgcc` on bare metal), so an archive a linkopt names still resolves against them. A
+nixpkgs library's `-Wl,-rpath,<package>/lib` is a linkopt too and so follows the
+toolchain's rpaths: a soname both provide resolves to the toolchain's. In `mkConfig`,
+`target.linkFlags` replaces flazel's link flags and `target.linkLibs` its runtime
+libraries, each a Starlark list body like `''"-lstdc++",''`; `target.linkFlags` alone
+leaves no runtime libraries, as their order is a choice of its own.
 
 ### Fully static executables
 

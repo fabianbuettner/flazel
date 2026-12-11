@@ -200,7 +200,7 @@
     "@@flazel+//bazel:nix_cc.bzl%nix_cc": {
       "general": {
         "bzlTransitiveDigest": "4Wh1KjQUwbmniIenSzkwgqNMY2WcY06gEQUrnZdrXEQ=",
-        "usagesDigest": "FqgjQLTx0X1seWd9LWLhKMH1PIILQuWL3zjLszc+WUY=",
+        "usagesDigest": "jkGjl4Ns6SHGOxM1jogUMri7dp1jz/J+okz0BET0xtk=",
         "recordedInputs": [],
         "generatedRepoSpecs": {
           "local_config_cc_default": {
@@ -211,7 +211,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -229,7 +230,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -247,7 +249,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -255,6 +258,25 @@
             "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_cc_deps_repo",
             "attributes": {
               "path": "toolchains/musl/deps"
+            }
+          },
+          "local_config_cc_mingw64": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_cc_repo",
+            "attributes": {
+              "path": "toolchains/mingw64/cc",
+              "toolchain_name": "mingw64",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl",
+                "mingw64"
+              ]
+            }
+          },
+          "local_config_cc_mingw64_deps": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_cc_deps_repo",
+            "attributes": {
+              "path": "toolchains/mingw64/deps"
             }
           },
           "headers_probe_default": {
@@ -269,7 +291,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -285,7 +308,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -301,7 +325,25 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
+              ]
+            }
+          },
+          "headers_probe_mingw64": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
+            "attributes": {
+              "path": "libs/headers_probe_mingw64",
+              "data": [],
+              "lib_name": "headers_probe",
+              "libs": [],
+              "pkgconfig": [],
+              "toolchain": "mingw64",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -312,7 +354,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -330,7 +373,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -348,7 +392,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -366,7 +411,27 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
+              ]
+            }
+          },
+          "pcprobe_mingw64": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
+            "attributes": {
+              "path": "libs/pcprobe_mingw64",
+              "data": [],
+              "lib_name": "pcprobe",
+              "libs": [],
+              "pkgconfig": [
+                "pcprobe"
+              ],
+              "toolchain": "mingw64",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -377,7 +442,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -393,7 +459,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -409,7 +476,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -425,7 +493,25 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
+              ]
+            }
+          },
+          "pcprobe_plain_mingw64": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
+            "attributes": {
+              "path": "libs/pcprobe_plain_mingw64",
+              "data": [],
+              "lib_name": "pcprobe_plain",
+              "libs": [],
+              "pkgconfig": [],
+              "toolchain": "mingw64",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -436,7 +522,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -454,7 +541,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -472,7 +560,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -490,7 +579,27 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
+              ]
+            }
+          },
+          "pcprobe_foreign_mingw64": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
+            "attributes": {
+              "path": "libs/pcprobe_foreign_mingw64",
+              "data": [],
+              "lib_name": "pcprobe_foreign",
+              "libs": [],
+              "pkgconfig": [
+                "pcprobe-foreign"
+              ],
+              "toolchain": "mingw64",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -501,7 +610,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -519,7 +629,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -537,7 +648,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -555,7 +667,27 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
+              ]
+            }
+          },
+          "pcprobe_missing_mingw64": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
+            "attributes": {
+              "path": "libs/pcprobe_missing_mingw64",
+              "data": [],
+              "lib_name": "pcprobe_missing",
+              "libs": [],
+              "pkgconfig": [
+                "nosuch"
+              ],
+              "toolchain": "mingw64",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -566,7 +698,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -584,7 +717,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -602,7 +736,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -620,7 +755,27 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
+              ]
+            }
+          },
+          "pcprobe_only_foreign_mingw64": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
+            "attributes": {
+              "path": "libs/pcprobe_only_foreign_mingw64",
+              "data": [],
+              "lib_name": "pcprobe_only_foreign",
+              "libs": [],
+              "pkgconfig": [
+                "pcprobe-only-foreign"
+              ],
+              "toolchain": "mingw64",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -631,7 +786,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -649,7 +805,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -667,7 +824,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -685,7 +843,27 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
+              ]
+            }
+          },
+          "pcprobe_unplaced_mingw64": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
+            "attributes": {
+              "path": "libs/pcprobe_unplaced_mingw64",
+              "data": [],
+              "lib_name": "pcprobe_unplaced",
+              "libs": [],
+              "pkgconfig": [
+                "pcprobe-unplaced"
+              ],
+              "toolchain": "mingw64",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -696,7 +874,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -714,7 +893,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -732,7 +912,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -750,7 +931,27 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
+              ]
+            }
+          },
+          "pcprobe_unreadable_mingw64": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
+            "attributes": {
+              "path": "libs/pcprobe_unreadable_mingw64",
+              "data": [],
+              "lib_name": "pcprobe_unreadable",
+              "libs": [],
+              "pkgconfig": [
+                "pcprobe-unreadable"
+              ],
+              "toolchain": "mingw64",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -761,7 +962,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -777,7 +979,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -793,7 +996,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -809,7 +1013,25 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
+              ]
+            }
+          },
+          "zlib_mingw64": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
+            "attributes": {
+              "path": "libs/zlib_mingw64",
+              "data": [],
+              "lib_name": "zlib",
+              "libs": [],
+              "pkgconfig": [],
+              "toolchain": "mingw64",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -820,7 +1042,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -838,7 +1061,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -856,7 +1080,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -874,7 +1099,27 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
+              ]
+            }
+          },
+          "dataprobe_mingw64": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
+            "attributes": {
+              "path": "libs/dataprobe_mingw64",
+              "data": [
+                "lib/clang/*/include/**"
+              ],
+              "lib_name": "dataprobe",
+              "libs": [],
+              "pkgconfig": [],
+              "toolchain": "mingw64",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -885,7 +1130,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -903,7 +1149,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -921,7 +1168,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -939,7 +1187,27 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
+              ]
+            }
+          },
+          "dataprobe_no_match_mingw64": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
+            "attributes": {
+              "path": "libs/dataprobe_no_match_mingw64",
+              "data": [
+                "share/nothing/**"
+              ],
+              "lib_name": "dataprobe_no_match",
+              "libs": [],
+              "pkgconfig": [],
+              "toolchain": "mingw64",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -950,7 +1218,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -966,7 +1235,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -982,7 +1252,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -998,7 +1269,25 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
+              ]
+            }
+          },
+          "shonly_mingw64": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
+            "attributes": {
+              "path": "libs/shonly_mingw64",
+              "data": [],
+              "lib_name": "shonly",
+              "libs": [],
+              "pkgconfig": [],
+              "toolchain": "mingw64",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -1009,7 +1298,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -1025,7 +1315,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -1041,7 +1332,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -1057,7 +1349,25 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
+              ]
+            }
+          },
+          "ordera_mingw64": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
+            "attributes": {
+              "path": "libs/ordera_mingw64",
+              "data": [],
+              "lib_name": "ordera",
+              "libs": [],
+              "pkgconfig": [],
+              "toolchain": "mingw64",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -1068,7 +1378,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -1084,7 +1395,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -1100,7 +1412,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -1116,7 +1429,25 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
+              ]
+            }
+          },
+          "orderb_mingw64": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
+            "attributes": {
+              "path": "libs/orderb_mingw64",
+              "data": [],
+              "lib_name": "orderb",
+              "libs": [],
+              "pkgconfig": [],
+              "toolchain": "mingw64",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -1127,7 +1458,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -1143,7 +1475,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -1159,7 +1492,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -1175,7 +1509,25 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
+              ]
+            }
+          },
+          "cmakeonly_mingw64": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
+            "attributes": {
+              "path": "libs/cmakeonly_mingw64",
+              "data": [],
+              "lib_name": "cmakeonly",
+              "libs": [],
+              "pkgconfig": [],
+              "toolchain": "mingw64",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -1186,7 +1538,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -1202,7 +1555,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -1218,7 +1572,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -1234,7 +1589,25 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
+              ]
+            }
+          },
+          "hookn_mingw64": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
+            "attributes": {
+              "path": "libs/hookn_mingw64",
+              "data": [],
+              "lib_name": "hookn",
+              "libs": [],
+              "pkgconfig": [],
+              "toolchain": "mingw64",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl",
+                "mingw64"
               ]
             }
           },
@@ -1245,7 +1618,8 @@
               "toolchains": [
                 "default",
                 "clang",
-                "musl"
+                "musl",
+                "mingw64"
               ]
             }
           }

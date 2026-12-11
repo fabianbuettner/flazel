@@ -1,0 +1,31 @@
+# A C++ binary and a toolchain-only edge moved to mingw64, whose toolchain has no
+# sanitizer, with and without the transition dropping the sanitizer features.
+load("@rules_cc//cc:defs.bzl", "cc_binary")
+load(":on_platform.bzl", "on_platform")
+
+cc_binary(
+    name = "binary",
+    srcs = ["main.cc"],
+    tags = ["manual"],
+)
+
+[
+    on_platform(
+        name = "{}_{}".format(
+            edge,
+            "drops" if drop else "keeps",
+        ),
+        drop_sanitizers = drop,
+        platform = "@local_config_cc_mingw64//:platform",
+        tags = ["manual"],
+        deps = [dep],
+    )
+    for edge, dep in [
+        ("binary", ":binary"),
+        ("toolchain", "@rules_cc//cc:current_cc_toolchain"),
+    ]
+    for drop in [
+        True,
+        False,
+    ]
+]

@@ -263,7 +263,7 @@ let
   # libstdc++exp holds C++23/26 library parts that refer into libstdc++, so it comes first.
   libstdcxxLinkFlags =
     if pkgs.lib.versionOlder gccVersion "13" then
-      throw "flazel: ${effectiveGcc} is GCC ${gccVersion}; its libstdc++ has no libstdc++exp, which every hosted toolchain links. Use GCC 13 or later, or set target.linkFlags."
+      throw "flazel: ${effectiveGcc} is GCC ${gccVersion}; its libstdc++ has no libstdc++exp, which every hosted toolchain links. Use GCC 13 or later, or set target.linkLibs."
     else
       ''"-lstdc++exp", "-lstdc++",'';
 
@@ -279,7 +279,6 @@ let
         "-L@DEPS@/gcc-lib/${targetTriple}/lib",
         "-L@DEPS@/libc/lib",
         ${if threads != null then ''"-L@DEPS@/threads/lib",'' else ""}
-        ${libstdcxxLinkFlags}
         "-no-canonical-prefixes",
       ''
     else if isBaremetal then
@@ -287,7 +286,6 @@ let
         "-nostdlib",
         "-L@DEPS@/gcc-lib/lib/gcc/${targetTriple}/${gccVersion}",
         "-B@DEPS@/binutils/bin",
-        "-lgcc",
         "-no-canonical-prefixes",
       ''
     else if effectiveStatic then
@@ -297,7 +295,6 @@ let
         "-L@DEPS@/gcc-lib/lib",
         "-L@DEPS@/libc/lib",
         "-B@DEPS@/binutils/bin",
-        ${libstdcxxLinkFlags}
         "-no-canonical-prefixes",
       ''
     else if isClang then
@@ -306,8 +303,6 @@ let
         "-L@DEPS@/gcc-lib/lib",
         "-L@DEPS@/libc/lib",
         "-B@DEPS@/binutils/bin",
-        ${libstdcxxLinkFlags}
-        "-lm",
         "-no-canonical-prefixes",
       ''
     else
@@ -317,10 +312,18 @@ let
         "-L@DEPS@/gcc-lib/lib",
         "-L@DEPS@/libc/lib",
         "-B@DEPS@/binutils/bin",
-        ${libstdcxxLinkFlags}
-        "-lm",
         "-no-canonical-prefixes",
       '';
+
+  # The runtime libraries, which follow a target's linkopts so that an archive named there
+  # resolves against them.
+  defaultLinkLibs =
+    if isBaremetal then
+      ''"-lgcc",''
+    else if isWindows || effectiveStatic then
+      libstdcxxLinkFlags
+    else
+      libstdcxxLinkFlags + ''"-lm",'';
 
   # Only a dynamic executable may carry them: a static-pie with an rpath or an
   # interpreter links and then crashes at startup (cc_toolchain_config.bzl,
@@ -335,6 +338,8 @@ let
   linkFlagsReplaced = effectiveTarget ? linkFlags;
   linkFlags = effectiveTarget.linkFlags or defaultLinkFlags;
   dynamicLinkFlags = if linkFlagsReplaced then "" else defaultDynamicLinkFlags;
+  # A choice separate from target.linkFlags, since the libraries follow a target's linkopts.
+  linkLibs = effectiveTarget.linkLibs or (if linkFlagsReplaced then "" else defaultLinkLibs);
 
   # glibc's archives, for fully_static_link on a dynamic Linux toolchain.
   libcStatic =
@@ -488,7 +493,7 @@ let
   '';
   # A static ASan or TSan executable does not start.
   probesSanitizer = name: name == "ubsan" || !effectiveStatic;
-  linkFlagsFile = pkgs.writeText "link_flags" (linkFlags + "\n" + dynamicLinkFlags);
+  linkFlagsFile = pkgs.writeText "link_flags" (linkFlags + "\n" + dynamicLinkFlags + "\n" + linkLibs);
   # The Starlark list's strings, NUL-separated: parsed, never evaluated.
   parseLinkFlags = pkgs.writeText "parse_link_flags.py" ''
     import ast, sys
@@ -721,6 +726,8 @@ let
         link_flags = [${linkFlags}
     ],
         dynamic_link_flags = [${dynamicLinkFlags}
+    ],
+        link_libs = [${linkLibs}
     ],
         libc_static = "${pkgs.lib.optionalString (libcStatic != null) "@DEPS@/libc-static/lib"}",
         link_flags_replaced = ${starlarkBool linkFlagsReplaced},

@@ -30,3 +30,9 @@ bzl_library(
         "@rules_cc//cc/common",
     ],
 )
+
+bzl_library(
+    name = "sanitizers",
+    srcs = ["sanitizers.bzl"],
+    visibility = ["//visibility:public"],
+)

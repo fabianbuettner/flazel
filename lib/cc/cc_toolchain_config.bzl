@@ -7,6 +7,7 @@ attributes; everything else is static. lib/cc/toolchain.nix copies this file int
 each generated toolchain repo and instantiates the rule with the right attrs.
 """
 
+load("@flazel//bazel/cc:sanitizers.bzl", "SANITIZER_FEATURES")
 load("@rules_cc//cc:action_names.bzl", "ACTION_NAMES")
 load(
     "@rules_cc//cc:cc_toolchain_config_lib.bzl",
@@ -102,51 +103,65 @@ def _whole_archive(flag):
 # Replaces Bazel's legacy libraries_to_link, which wraps object file groups
 # (generated sources) in --start-lib/--end-lib: ld.bfd rejects that, and other
 # linkers drop the objects from a shared library. This toolchain declares no
-# supports_start_end_lib, so groups link as plain objects. user_link_flags is
-# redefined so linkopts still follow the libraries, as with the legacy pair.
-def _link_inputs_features():
-    return [
-        feature(
-            name = "libraries_to_link",
-            flag_sets = [flag_set(
-                actions = _LINK_ACTIONS,
-                flag_groups = [
-                    flag_group(
-                        iterate_over = "libraries_to_link",
-                        expand_if_available = "libraries_to_link",
-                        flag_groups = [
-                            _whole_archive("-Wl,-whole-archive"),
-                            flag_group(
-                                flags = ["%{libraries_to_link.object_files}"],
-                                iterate_over = "libraries_to_link.object_files",
-                                expand_if_equal = variable_with_value(
-                                    name = "libraries_to_link.type",
-                                    value = "object_file_group",
-                                ),
+# supports_start_end_lib, so groups link as plain objects.
+def _libraries_to_link_feature():
+    return feature(
+        name = "libraries_to_link",
+        flag_sets = [flag_set(
+            actions = _LINK_ACTIONS,
+            flag_groups = [
+                flag_group(
+                    iterate_over = "libraries_to_link",
+                    expand_if_available = "libraries_to_link",
+                    flag_groups = [
+                        _whole_archive("-Wl,-whole-archive"),
+                        flag_group(
+                            flags = ["%{libraries_to_link.object_files}"],
+                            iterate_over = "libraries_to_link.object_files",
+                            expand_if_equal = variable_with_value(
+                                name = "libraries_to_link.type",
+                                value = "object_file_group",
                             ),
-                            _link_input("object_file", "%{libraries_to_link.name}"),
-                            _link_input("interface_library", "%{libraries_to_link.name}"),
-                            _link_input("static_library", "%{libraries_to_link.name}"),
-                            _link_input("dynamic_library", "-l%{libraries_to_link.name}"),
-                            _link_input("versioned_dynamic_library", "-l:%{libraries_to_link.name}"),
-                            _whole_archive("-Wl,-no-whole-archive"),
-                        ],
-                    ),
-                ],
+                        ),
+                        _link_input("object_file", "%{libraries_to_link.name}"),
+                        _link_input("interface_library", "%{libraries_to_link.name}"),
+                        _link_input("static_library", "%{libraries_to_link.name}"),
+                        _link_input("dynamic_library", "-l%{libraries_to_link.name}"),
+                        _link_input("versioned_dynamic_library", "-l:%{libraries_to_link.name}"),
+                        _whole_archive("-Wl,-no-whole-archive"),
+                    ],
+                ),
+            ],
+        )],
+    )
+
+# After the libraries and every toolchain link flag, so a target's linkopts can override
+# one (-fno-sanitize-link-c++-runtime); only the runtime libraries follow them.
+def _user_link_flags_feature():
+    return feature(
+        name = "user_link_flags",
+        flag_sets = [flag_set(
+            actions = _LINK_ACTIONS,
+            flag_groups = [flag_group(
+                flags = ["%{user_link_flags}"],
+                iterate_over = "user_link_flags",
+                expand_if_available = "user_link_flags",
             )],
-        ),
-        feature(
-            name = "user_link_flags",
-            flag_sets = [flag_set(
-                actions = _LINK_ACTIONS,
-                flag_groups = [flag_group(
-                    flags = ["%{user_link_flags}"],
-                    iterate_over = "user_link_flags",
-                    expand_if_available = "user_link_flags",
-                )],
-            )],
-        ),
-    ]
+        )],
+    )
+
+# Last, as an archive in the libraries or in linkopts may need them.
+def _default_link_libs_features(ctx):
+    if not ctx.attr.link_libs:
+        return []
+    return [feature(
+        name = "default_link_libs",
+        enabled = True,
+        flag_sets = [flag_set(
+            actions = _LINK_ACTIONS,
+            flag_groups = [flag_group(flags = _with_deps_root(ctx, ctx.attr.link_libs))],
+        )],
+    )]
 
 # PIC objects, one compile per source in every mode: prefer_pic_for_opt_binaries
 # links them into -c opt executables too, which would otherwise compile each
@@ -333,15 +348,15 @@ def _executable_relocation_features(model, elf, links_statically):
 
 # Only static = true and fully_static_link link statically, as -static or -static-pie.
 # The token after each -Xlinker is the linker's, as -Wl,-static is.
-def _refuse_static_driver_flag(link_flags):
+def _refuse_static_driver_flag(option, flags):
     linker_token = False
-    for flag in link_flags:
+    for flag in flags:
         if linker_token:
             linker_token = False
         elif flag == "-Xlinker":
             linker_token = True
         elif flag in ["-static", "--static", "-static-pie"]:
-            fail("flazel: target.linkFlags passes %s: remove it and set static = true, which links -static, or -static-pie under relocationModel = \"pie\"." % flag)
+            fail("flazel: target.%s passes %s: remove it and set static = true, which links -static, or -static-pie under relocationModel = \"pie\"." % (option, flag))
 
 # README.md, "Fully static executables". Its no-op form keeps out rules_cc's legacy one,
 # -static on every link; a marker fails analysis where it cannot be honoured.
@@ -486,39 +501,53 @@ def _embed_dir_features(supported):
         )],
     )]
 
-# Defined only where toolchain.nix's probe linked the runtime; Bazel ignores a request
-# elsewhere. Clang links with its C driver, which leaves out the C++ runtime unasked.
+# Every toolchain defines every sanitizer, since Bazel ignores a request for an undefined
+# feature: where toolchain.nix's probe did not link the runtime, a request fails analysis.
+# Clang links with its C driver, which leaves out the C++ runtime unasked.
 def _sanitizer_features(ctx):
     link_flags = ["-fsanitize-link-c++-runtime"] if ctx.attr.is_clang else []
-    features = []
-    if ctx.attr.supports_asan:
-        features.append(_sanitizer_feature(
+    sanitizers = {
+        "asan": (ctx.attr.supports_asan, _sanitizer_feature(
             "asan",
             ["-fsanitize=address", "-fno-omit-frame-pointer", "-fno-sanitize-recover=all"],
             ["-fsanitize=address"] + link_flags,
             provides = ["sanitizer", "dynamic_sanitizer_runtime"],
-        ))
-    if ctx.attr.supports_ubsan:
-        features.append(_sanitizer_feature(
+        )),
+        "ubsan": (ctx.attr.supports_ubsan, _sanitizer_feature(
             "ubsan",
             ["-fsanitize=undefined", "-fno-sanitize-recover=undefined"],
             ["-fsanitize=undefined"] + link_flags,
             provides = [],
-        ))
-        features.append(_sanitizer_feature(
+        )),
+        "float_cast_overflow": (ctx.attr.supports_ubsan, _sanitizer_feature(
             "float_cast_overflow",
             ["-fsanitize=float-cast-overflow", "-fno-sanitize-recover=float-cast-overflow"],
             ["-fsanitize=float-cast-overflow"] + link_flags,
             provides = [],
-        ))
-    if ctx.attr.supports_tsan:
-        features.append(_sanitizer_feature(
+        )),
+        "tsan": (ctx.attr.supports_tsan, _sanitizer_feature(
             "tsan",
             ["-fsanitize=thread", "-fno-omit-frame-pointer"],
             ["-fsanitize=thread"] + link_flags,
             provides = ["sanitizer", "dynamic_sanitizer_runtime"],
-        ))
+        )),
+    }
+    if sorted(sanitizers.keys()) != sorted(SANITIZER_FEATURES):
+        fail("flazel: the sanitizers defined here differ from SANITIZER_FEATURES")
+    features = []
+    for name in SANITIZER_FEATURES:
+        supported, sanitizer = sanitizers[name]
+        features += [sanitizer] if supported else _unsupported_sanitizer(name)
     return features
+
+# The enabled marker and the request provide one symbol, so requesting the feature fails
+# analysis with a message naming both.
+def _unsupported_sanitizer(name):
+    unsupported = name + "_unsupported"
+    return [
+        feature(name = name + "_runtime_unavailable", enabled = True, provides = [unsupported]),
+        feature(name = name, provides = [unsupported]),
+    ]
 
 def _sanitizer_feature(name, compile_flags, link_flags, provides):
     return feature(
@@ -547,7 +576,8 @@ def _impl(ctx):
     elf = ctx.attr.object_format == "elf"
     pic = ctx.attr.relocation_model == "pic"
     if elf:
-        _refuse_static_driver_flag(ctx.attr.link_flags + ctx.attr.dynamic_link_flags)
+        _refuse_static_driver_flag("linkFlags", ctx.attr.link_flags + ctx.attr.dynamic_link_flags)
+        _refuse_static_driver_flag("linkLibs", ctx.attr.link_libs)
     if pic:
         relocation_features = [] if targets_windows else _pic_features(elf)
     else:
@@ -556,7 +586,8 @@ def _impl(ctx):
 
     # libc headers' GNU declarations via -U__STRICT_ANSI__, the GNU keywords an ISO dialect turns off via -fasm; ISO semantics stay.
     c_flags = ["-std=" + ctx.attr.c_standard, "-U__STRICT_ANSI__", "-fasm"]
-    features = _link_inputs_features() + [
+    features = [
+        _libraries_to_link_feature(),
         feature(
             # Headers of external repositories (every nixpkgs library) are system
             # headers, on every Bazel version: Bazel 9's cc_library passes its
@@ -783,7 +814,7 @@ def _impl(ctx):
                 with_features = [with_feature_set(features = ["dbg"])],
             )],
         ),
-    ] + (_windows_features() if targets_windows else []) + relocation_features + _static_link_features(elf, ctx.attr.links_statically, ctx.attr.relocation_model) + _dynamic_link_flags_features(ctx) + _fully_static_link_features(ctx, elf) + (_elf_features(ctx.attr.loads_shared_objects) if elf else []) + (_clang_features() if ctx.attr.is_clang else []) + (_mingw_gcc_features(ctx.attr.target_cpu) if ctx.attr.compiler == "mingw-gcc" else []) + parse_headers_features + _embed_dir_features(ctx.attr.supports_embed_dir) + _sanitizer_features(ctx)
+    ] + (_windows_features() if targets_windows else []) + relocation_features + _static_link_features(elf, ctx.attr.links_statically, ctx.attr.relocation_model) + _dynamic_link_flags_features(ctx) + _fully_static_link_features(ctx, elf) + (_elf_features(ctx.attr.loads_shared_objects) if elf else []) + (_clang_features() if ctx.attr.is_clang else []) + (_mingw_gcc_features(ctx.attr.target_cpu) if ctx.attr.compiler == "mingw-gcc" else []) + parse_headers_features + _embed_dir_features(ctx.attr.supports_embed_dir) + _sanitizer_features(ctx) + [_user_link_flags_feature()] + _default_link_libs_features(ctx)
 
     return cc_common.create_cc_toolchain_config_info(
         ctx = ctx,
@@ -835,6 +866,8 @@ cc_toolchain_config = rule(
         "link_flags": attr.string_list(mandatory = True),
         # Whether target.linkFlags replaced flazel's link flags.
         "link_flags_replaced": attr.bool(mandatory = True),
+        # The runtime libraries: target.linkLibs, else flazel's unless target.linkFlags is set.
+        "link_libs": attr.string_list(mandatory = True),
         # Whether the target OS loads shared objects; bare metal does not.
         "loads_shared_objects": attr.bool(mandatory = True),
         "lto_flag": attr.string(mandatory = True),

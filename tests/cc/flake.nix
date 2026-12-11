@@ -417,7 +417,8 @@
         '';
 
         # The fully_static_link feature on a source-only closure, beside the same source
-        # linked and tested dynamically in the same invocation.
+        # linked and tested dynamically in the same invocation, and on a C++ archive
+        # that only linkopts name.
         mkFullyStaticCheck =
           {
             name,
@@ -431,7 +432,7 @@
             script = ''
               ${staticLinkHelpers}
               bazel test "''${p[@]}" //static_link:fully_static //static_link:dynamic //static_link:dynamic_test \
-                || fail "could not build and test //static_link"
+                //static_link:fully_static_linkopt_archive || fail "could not build and test //static_link"
               expect_static bazel-bin/static_link/fully_static ${
                 if model == "pie" then "static-pie linked" else "statically linked"
               }
@@ -456,6 +457,10 @@
               }
               expect_dynamic bazel-bin/static_link/dynamic 'libc\.so\.6'
               prints bazel-bin/static_link/dynamic "flazel static ok"
+              expect_static bazel-bin/static_link/fully_static_linkopt_archive ${
+                if model == "pie" then "static-pie linked" else "statically linked"
+              }
+              prints bazel-bin/static_link/fully_static_linkopt_archive "linkopt archive 3"
             '';
           };
         fullyStaticChecks = builtins.listToAttrs (
@@ -615,6 +620,127 @@
             prints bazel-bin/static_link/fully_static_z "z ${pkgs.zlib.version}"
           '';
         };
+
+        # A target's linkopts follow every toolchain link flag, so one can override it: under
+        # tsan, clang's link of a program replacing operator new drops the runtime's C++
+        # part, which would define it again.
+        linkoptOrder = mkShellCheck {
+          name = "linkopt-order";
+          variant = variants.default;
+          shell.toolchains.default = clangCfg;
+          script = ''
+            p=(--platforms=@local_config_cc_default//:platform --features=tsan)
+            link=$(bazel aquery "''${p[@]}" 'mnemonic("CppLink", //sanitizers:replaces_new)' --output=jsonproto \
+              | jq -r '(.actions // [])[].arguments[]')
+            # The last line number of the argument $1 in the link, empty if absent.
+            at() { grep -n -x -- "$1" <<<"$link" | tail -n1 | cut -d: -f1; }
+            sanitizer=$(at -fsanitize=thread) runtime=$(at -fsanitize-link-c++-runtime) opt=$(at -fno-sanitize-link-c++-runtime)
+            echo "link of //sanitizers:replaces_new: -fsanitize=thread at ''${sanitizer:-none}, -fsanitize-link-c++-runtime at ''${runtime:-none}, the linkopt at ''${opt:-none}"
+            if [ -z "$sanitizer" ] || [ -z "$runtime" ] || [ -z "$opt" ]; then
+              fail "the link lacks one of them"
+            elif [ "$opt" -lt "$runtime" ]; then
+              fail "the target's linkopt precedes the toolchain's -fsanitize-link-c++-runtime"
+            fi
+            bin=bazel-bin/sanitizers/replaces_new
+            # Optimized too, where an elided allocation would bypass the replacement.
+            for mode in fastbuild opt; do
+              bazel build "''${p[@]}" -c $mode //sanitizers:replaces_new || fail "could not link //sanitizers:replaces_new under tsan, -c $mode"
+              if [ -x $bin ]; then
+                readelf -sW $bin | grep -q __tsan_init || fail "$bin (-c $mode) is not instrumented"
+                printed=$(./$bin) || fail "$bin (-c $mode) exited $?"
+                echo "$bin (-c $mode) printed '$printed'"
+                [ "$printed" = "flazel replaces_new ok" ] || fail "$bin (-c $mode) printed '$printed'"
+              else
+                fail "$bin (-c $mode) was not built"
+              fi
+            done
+          '';
+        };
+
+        # --features reaches a configuration a transition makes, so a transition to mingw64,
+        # whose toolchain has no sanitizer, builds under one only if it drops them; the
+        # default platform stays instrumented in the same invocation.
+        transitionSanitizers = mkShellCheck {
+          name = "transition-sanitizers";
+          variant = variants.default;
+          shell.toolchains = {
+            default = gccCfg;
+            mingw64 = flazel.lib.cc.mkConfig (
+              mkMingwArgs pkgs.pkgsCross.mingwW64 // { toolchainName = "mingw64"; }
+            );
+          };
+          script = ''
+            declare -A flag=([asan]=-fsanitize=address [ubsan]=-fsanitize=undefined [float_cast_overflow]=-fsanitize=float-cast-overflow)
+            bazel build //transition:binary_keeps //transition:toolchain_keeps \
+              || fail "the transitions do not build without a sanitizer"
+            for f in asan ubsan float_cast_overflow; do
+              bazel build --features=$f //transition:binary_drops //transition:toolchain_drops //hello:hello \
+                || { fail "--features=$f: the dropping transitions do not build"; continue; }
+              exe=$(bazel cquery --features=$f --output=files //transition:binary_drops 2>/dev/null)
+              magic=$(head -c2 "$exe")
+              compiles=$(bazel aquery --features=$f 'mnemonic("CppCompile", //hello:hello)' --output=jsonproto \
+                | jq -r '(.actions // [])[].arguments | join(" ")')
+              echo "--features=$f: $exe starts $magic; //hello:hello compiles with ''${flag[$f]}: $(grep -c -- "''${flag[$f]}" <<<"$compiles")"
+              [ "$magic" = MZ ] || fail "--features=$f: $exe is not a Windows executable"
+              grep -q -- "''${flag[$f]}" <<<"$compiles" || fail "--features=$f: //hello:hello is not instrumented"
+              for t in //transition:binary_keeps //transition:toolchain_keeps; do
+                if bazel build --nobuild --features=$f $t 2>$TMPDIR/keeps.err; then
+                  fail "--features=$f: $t was analysed"
+                elif grep -m1 -E -- "Symbol ''${f}_unsupported is provided by all of the following features: (''${f}_runtime_unavailable $f|$f ''${f}_runtime_unavailable)" $TMPDIR/keeps.err; then
+                  echo "--features=$f: $t refused"
+                else
+                  cat $TMPDIR/keeps.err >&2
+                  fail "--features=$f: $t failed for another reason"
+                fi
+              done
+            done
+          '';
+        };
+
+        # target.linkFlags and target.linkLibs are separate choices: a C++ archive in linkopts
+        # links when the runtime libraries come through target.linkLibs, after it, and not
+        # when they sit in target.linkFlags, before it. target.linkLibs names @DEPS@ too.
+        linkLibsOverride =
+          let
+            flags = ''"-L@DEPS@/gcc-lib/lib/gcc/${staticCfg.target.triple}/${staticCfg.gcc.version}", "-L@DEPS@/gcc-lib/lib", "-L@DEPS@/libc/lib", "-B@DEPS@/binutils/bin", "-no-canonical-prefixes",'';
+            libs = ''"-lstdc++exp", "-lstdc++",'';
+          in
+          mkShellCheck {
+            name = "link-libs-override";
+            variant = variants.default;
+            shell.toolchains = {
+              default = flazel.lib.cc.mkConfig (
+                staticArgs
+                // {
+                  target = {
+                    linkFlags = flags;
+                    linkLibs = ''"@DEPS@/gcc-lib-shared/lib/libstdc++.a",'';
+                  };
+                }
+              );
+              musl = flazel.lib.cc.mkConfig (
+                staticArgs
+                // {
+                  toolchainName = "musl";
+                  target.linkFlags = flags + libs;
+                }
+              );
+            };
+            script = ''
+              ${staticLinkHelpers}
+              target=//static_link:fully_static_linkopt_archive
+              link=$(bazel aquery "''${p[@]}" "mnemonic(\"CppLink\", $target)" --output=jsonproto \
+                | jq -r '(.actions // [])[].arguments[]')
+              archive=$(grep -m1 -- 'libstdc++\.a$' <<<"$link" || true)
+              echo "the link names ''${archive:-no libstdc++.a}"
+              [ -n "$archive" ] || fail "the link names no libstdc++.a"
+              if grep -q -- '@DEPS@' <<<"$link"; then fail "the link names @DEPS@ unsubstituted"; fi
+              bazel build "''${p[@]}" $target || fail "$target did not link with target.linkLibs"
+              expect_static bazel-bin/static_link/fully_static_linkopt_archive "statically linked"
+              prints bazel-bin/static_link/fully_static_linkopt_archive "linkopt archive 3"
+              refused $target "undefined reference to .operator new" --platforms=@local_config_cc_musl//:platform
+            '';
+          };
 
         # Mach-O cannot be analysed here; its generated toolchain declares no static libc
         # and the macho object format the feature's refusal keys on.
@@ -807,7 +933,7 @@
                 dyn=$(readelf -dW bazel-bin/probe 2>&1 || true)
                 if grep -q NEEDED <<<"$dyn"; then
                   grep -q 'NEEDED.*\[libz\.so' <<<"$dyn" || fail "no libz NEEDED"
-                  linked=$(grep -o "RUNPATH.*" <<<"$dyn" | tr ':[]' '\n\n\n' | grep -m1 '/nix/store/.*/lib$' | grep zlib || true)
+                  linked=$(grep -o "RUNPATH.*" <<<"$dyn" | tr ':[]' '\n\n\n' | grep '/nix/store/.*/lib$' | grep -m1 zlib || true)
                 elif ! readelf -lW bazel-bin/probe | grep -q INTERP; then
                   linked=static
                 else
@@ -2425,14 +2551,15 @@
           pkgs.runCommand "flazel-cc-relocation-model-eval" { } "echo ok > $out";
 
         # Under every model on ELF, analysis refuses a driver -static, --static or
-        # -static-pie in target.linkFlags, as parsed tokens, and accepts the flags that
-        # only look alike; refused is the flag the message names, or null. Analysis
-        # only: target.linkFlags replaces flazel's own list, so these could not link.
+        # -static-pie in target.<option> (linkFlags or linkLibs), as parsed tokens, and
+        # accepts the flags that only look alike; refused is the flag the message names,
+        # or null. Analysis only: the option replaces flazel's own list, so these could not link.
         mkStaticLinkFlagsCheck =
           {
             name,
             model,
-            linkFlags,
+            option,
+            flags,
             refused,
           }:
           mkShellCheck {
@@ -2441,7 +2568,7 @@
             shell.toolchains.default = flazel.lib.cc.mkConfig {
               inherit pkgs;
               relocationModel = model;
-              target.linkFlags = linkFlags;
+              target.${option} = flags;
             };
             script = ''
               aquery() {
@@ -2450,17 +2577,17 @@
               ${
                 if refused == null then
                   ''
-                    if aquery; then echo "accepted: "${pkgs.lib.escapeShellArg linkFlags}; else cat $TMPDIR/aquery.err >&2; fail ${pkgs.lib.escapeShellArg linkFlags}" was refused"; fi
+                    if aquery; then echo "accepted: "${pkgs.lib.escapeShellArg flags}; else cat $TMPDIR/aquery.err >&2; fail ${pkgs.lib.escapeShellArg flags}" was refused"; fi
                   ''
                 else
                   ''
                     if aquery; then
-                      fail ${pkgs.lib.escapeShellArg linkFlags}" was accepted under ${model}"
-                    elif refusal=$(grep -m1 -- 'flazel: target.linkFlags passes ${refused}:' $TMPDIR/aquery.err); then
+                      fail ${pkgs.lib.escapeShellArg flags}" was accepted under ${model}"
+                    elif refusal=$(grep -m1 -- 'flazel: target.${option} passes ${refused}:' $TMPDIR/aquery.err); then
                       echo "refused: $refusal"
                     else
                       cat $TMPDIR/aquery.err >&2
-                      fail ${pkgs.lib.escapeShellArg linkFlags}" failed for another reason"
+                      fail ${pkgs.lib.escapeShellArg flags}" failed for another reason"
                     fi
                   ''
               }
@@ -2476,36 +2603,37 @@
                   // {
                     name = "pie-link-flags-${case}";
                     model = "pie";
+                    option = "linkFlags";
                   }
                 )
               )
             )
             {
               dash-static = {
-                linkFlags = ''"-static",'';
+                flags = ''"-static",'';
                 refused = "-static";
               };
               double-dash-static = {
-                linkFlags = ''"--static",'';
+                flags = ''"--static",'';
                 refused = "--static";
               };
               single-quoted = {
-                linkFlags = "'-static',";
+                flags = "'-static',";
                 refused = "-static";
               };
               # The second -Xlinker is the first one's argument, so -static is the driver's.
               xlinker-pair = {
-                linkFlags = ''"-Xlinker", "-Xlinker", "-static",'';
+                flags = ''"-Xlinker", "-Xlinker", "-static",'';
                 refused = "-static";
               };
               # Ends in a comment with no newline after it, which must not swallow the
               # list's closing bracket.
               accepted = {
-                linkFlags = ''"-static-libgcc", "-static-libstdc++", "-Wl,-static", "-Xlinker", "-static", "-Xlinker", "-Xlinker", "-Xlinker", "-static", # comment'';
+                flags = ''"-static-libgcc", "-static-libstdc++", "-Wl,-static", "-Xlinker", "-static", "-Xlinker", "-Xlinker", "-Xlinker", "-static", # comment'';
                 refused = null;
               };
               static-pie = {
-                linkFlags = ''"-static-pie",'';
+                flags = ''"-static-pie",'';
                 refused = "-static-pie";
               };
             }
@@ -2519,20 +2647,31 @@
                     // {
                       name = "${model}-link-flags-static-pie";
                       inherit model;
+                      option = "linkFlags";
                     }
                   )
                 )
               )
               {
                 pic = {
-                  linkFlags = ''"-static-pie",'';
+                  flags = ''"-static-pie",'';
                   refused = "-static-pie";
                 };
                 pde = {
-                  linkFlags = ''"-static-pie",'';
+                  flags = ''"-static-pie",'';
                   refused = "-static-pie";
                 };
-              };
+              }
+          // {
+            # The runtime libraries are the user's too, under the same rule.
+            pie-link-libs-dash-static = mkStaticLinkFlagsCheck {
+              name = "pie-link-libs-dash-static";
+              model = "pie";
+              option = "linkLibs";
+              flags = ''"-static",'';
+              refused = "-static";
+            };
+          };
 
         # From C++ and C, #embed finds a source file and a generated one by workspace
         # path through embed_dirs: the program runs, a .d names each relative to the
@@ -2808,7 +2947,7 @@
         };
 
         # Each case's defect is found where `defined` holds its feature, with a clean
-        # control and float_cast_overflow composed; elsewhere the request is ignored.
+        # control and float_cast_overflow composed; elsewhere the request fails analysis.
         mkSanitizerCheck =
           {
             name,
@@ -2849,15 +2988,13 @@
             targetOf = c: "//${(programOf c).pkg}:${(programOf c).bin}";
             perCase =
               _: c:
-              ''
-                compiles=$(actions_of CppCompile ${targetOf c} --features=${c.feature})
-                links=$(actions_of CppLink ${targetOf c} --features=${c.feature})
-                [ -n "$compiles" ] || fail "no compile of ${targetOf c}"
-                [ -n "$links" ] || fail "no link of ${targetOf c}"
-              ''
-              + (
+              (
                 if isDefined c.feature then
                   ''
+                    compiles=$(actions_of CppCompile ${targetOf c} --features=${c.feature})
+                    links=$(actions_of CppLink ${targetOf c} --features=${c.feature})
+                    [ -n "$compiles" ] || fail "no compile of ${targetOf c}"
+                    [ -n "$links" ] || fail "no link of ${targetOf c}"
                     if grep -v -q -E -- ' ${c.flag}( |$)' <<<"$compiles"; then fail "a compile of ${targetOf c} lacks ${c.flag}"; fi
                     grep -q -E -- ' ${c.flag}( |$)' <<<"$links" || fail "the link of ${targetOf c} lacks ${c.flag}"
                     fires ${firesArgs c} --features=${c.feature}
@@ -2865,8 +3002,8 @@
                   ''
                 else
                   ''
-                    if grep -q -- '-fsanitize' <<<"$compiles$links"; then fail "the ignored ${c.feature} passed a sanitizer flag"; fi
-                    runs ${runsArgs c} --features=${c.feature}
+                    unsupported ${targetOf c} ${c.feature}
+                    runs ${runsArgs c}
                   ''
                   + pkgs.lib.optionalString (rawLinkError != null) ''
                     if bazel build "''${p[@]}" --copt=${c.flag} --linkopt=${c.flag} ${targetOf c} 2>$TMPDIR/raw.err; then
@@ -2921,6 +3058,18 @@
                 [ "$status" != 0 ] || fail "$target [$*] exited 0"
                 grep -q -E -- "$message" $TMPDIR/run.err || { cat $TMPDIR/run.err >&2; fail "$target [$*] did not report $message"; }
                 if [ "$stops" = yes ] && [ -n "$printed" ]; then fail "$target [$*] ran past the defect"; fi
+              }
+              # Requesting the feature $2 for $1 fails analysis, naming it and its marker.
+              unsupported() {
+                local target=$1 feature=$2
+                if bazel build "''${p[@]}" --nobuild --features=$feature $target 2>$TMPDIR/unsupported.err; then
+                  fail "$target [--features=$feature] was analysed"
+                elif grep -m1 -E -- "Symbol ''${feature}_unsupported is provided by all of the following features: ($feature ''${feature}_runtime_unavailable|''${feature}_runtime_unavailable $feature)" $TMPDIR/unsupported.err; then
+                  echo "$target [--features=$feature] refused"
+                else
+                  cat $TMPDIR/unsupported.err >&2
+                  fail "$target [--features=$feature] failed for another reason"
+                fi
               }
               # $1 runs clean and prints $3.
               runs() {
@@ -3446,6 +3595,9 @@
           // {
             sanitizers-probe = sanitizersProbe;
             fully-static-sanitizers = fullyStaticSanitizers;
+            linkopt-order = linkoptOrder;
+            transition-sanitizers = transitionSanitizers;
+            link-libs-override = linkLibsOverride;
             fully-static-macho = fullyStaticMacho;
           };
       in
