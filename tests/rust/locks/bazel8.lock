@@ -1076,7 +1076,7 @@
     },
     "@@flazel+//bazel:nix_cc.bzl%nix_cc": {
       "general": {
-        "bzlTransitiveDigest": "TJty91upwoEW9BaP/ajYGYPJQu5m7CX1kiSSAFfWAZE=",
+        "bzlTransitiveDigest": "4Wh1KjQUwbmniIenSzkwgqNMY2WcY06gEQUrnZdrXEQ=",
         "usagesDigest": "qk8cOpmWSDhwy6B8YsqBbwYXvwS4N0fRA7rNawXSU3s=",
         "recordedFileInputs": {},
         "recordedDirentsInputs": {},

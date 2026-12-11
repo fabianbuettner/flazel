@@ -55,8 +55,23 @@ nix_cc.package(
     pkgconfig = ["pcprobe-unreadable"],
 )
 nix_cc.package(name = "zlib")
+
+# Data files (data/BUILD.bazel): the patterns match, or match nothing.
+nix_cc.package(
+    name = "dataprobe",
+    data = ["lib/clang/*/include/**"],
+)
+nix_cc.package(
+    name = "dataprobe_no_match",
+    data = ["share/nothing/**"],
+)
+
+# Shared objects and no archive: no static form.
+nix_cc.package(name = "shonly")
 use_repo(
     nix_cc,
+    "dataprobe",
+    "dataprobe_no_match",
     "headers_probe",
     "local_config_cc_clang",
     "local_config_cc_default",
@@ -69,5 +84,6 @@ use_repo(
     "pcprobe_plain",
     "pcprobe_unplaced",
     "pcprobe_unreadable",
+    "shonly",
     "zlib",
 )

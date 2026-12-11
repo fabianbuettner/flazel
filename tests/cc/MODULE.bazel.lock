@@ -199,8 +199,8 @@
   "moduleExtensions": {
     "@@flazel+//bazel:nix_cc.bzl%nix_cc": {
       "general": {
-        "bzlTransitiveDigest": "TJty91upwoEW9BaP/ajYGYPJQu5m7CX1kiSSAFfWAZE=",
-        "usagesDigest": "atJf3dRVE7wdnC5Vwi5y8gTa6UuPt+bgeeID7TR/HtE=",
+        "bzlTransitiveDigest": "4Wh1KjQUwbmniIenSzkwgqNMY2WcY06gEQUrnZdrXEQ=",
+        "usagesDigest": "pzLzXRn4jcFTMZ387tkycRWyVxheQBuivBXN7ufvScE=",
         "recordedInputs": [],
         "generatedRepoSpecs": {
           "local_config_cc_default": {
@@ -261,6 +261,7 @@
             "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
             "attributes": {
               "path": "libs/headers_probe_default",
+              "data": [],
               "lib_name": "headers_probe",
               "libs": [],
               "pkgconfig": [],
@@ -276,6 +277,7 @@
             "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
             "attributes": {
               "path": "libs/headers_probe_clang",
+              "data": [],
               "lib_name": "headers_probe",
               "libs": [],
               "pkgconfig": [],
@@ -291,6 +293,7 @@
             "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
             "attributes": {
               "path": "libs/headers_probe_musl",
+              "data": [],
               "lib_name": "headers_probe",
               "libs": [],
               "pkgconfig": [],
@@ -317,6 +320,7 @@
             "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
             "attributes": {
               "path": "libs/pcprobe_default",
+              "data": [],
               "lib_name": "pcprobe",
               "libs": [],
               "pkgconfig": [
@@ -334,6 +338,7 @@
             "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
             "attributes": {
               "path": "libs/pcprobe_clang",
+              "data": [],
               "lib_name": "pcprobe",
               "libs": [],
               "pkgconfig": [
@@ -351,6 +356,7 @@
             "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
             "attributes": {
               "path": "libs/pcprobe_musl",
+              "data": [],
               "lib_name": "pcprobe",
               "libs": [],
               "pkgconfig": [
@@ -379,6 +385,7 @@
             "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
             "attributes": {
               "path": "libs/pcprobe_plain_default",
+              "data": [],
               "lib_name": "pcprobe_plain",
               "libs": [],
               "pkgconfig": [],
@@ -394,6 +401,7 @@
             "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
             "attributes": {
               "path": "libs/pcprobe_plain_clang",
+              "data": [],
               "lib_name": "pcprobe_plain",
               "libs": [],
               "pkgconfig": [],
@@ -409,6 +417,7 @@
             "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
             "attributes": {
               "path": "libs/pcprobe_plain_musl",
+              "data": [],
               "lib_name": "pcprobe_plain",
               "libs": [],
               "pkgconfig": [],
@@ -435,6 +444,7 @@
             "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
             "attributes": {
               "path": "libs/pcprobe_foreign_default",
+              "data": [],
               "lib_name": "pcprobe_foreign",
               "libs": [],
               "pkgconfig": [
@@ -452,6 +462,7 @@
             "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
             "attributes": {
               "path": "libs/pcprobe_foreign_clang",
+              "data": [],
               "lib_name": "pcprobe_foreign",
               "libs": [],
               "pkgconfig": [
@@ -469,6 +480,7 @@
             "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
             "attributes": {
               "path": "libs/pcprobe_foreign_musl",
+              "data": [],
               "lib_name": "pcprobe_foreign",
               "libs": [],
               "pkgconfig": [
@@ -497,6 +509,7 @@
             "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
             "attributes": {
               "path": "libs/pcprobe_missing_default",
+              "data": [],
               "lib_name": "pcprobe_missing",
               "libs": [],
               "pkgconfig": [
@@ -514,6 +527,7 @@
             "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
             "attributes": {
               "path": "libs/pcprobe_missing_clang",
+              "data": [],
               "lib_name": "pcprobe_missing",
               "libs": [],
               "pkgconfig": [
@@ -531,6 +545,7 @@
             "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
             "attributes": {
               "path": "libs/pcprobe_missing_musl",
+              "data": [],
               "lib_name": "pcprobe_missing",
               "libs": [],
               "pkgconfig": [
@@ -559,6 +574,7 @@
             "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
             "attributes": {
               "path": "libs/pcprobe_only_foreign_default",
+              "data": [],
               "lib_name": "pcprobe_only_foreign",
               "libs": [],
               "pkgconfig": [
@@ -576,6 +592,7 @@
             "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
             "attributes": {
               "path": "libs/pcprobe_only_foreign_clang",
+              "data": [],
               "lib_name": "pcprobe_only_foreign",
               "libs": [],
               "pkgconfig": [
@@ -593,6 +610,7 @@
             "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
             "attributes": {
               "path": "libs/pcprobe_only_foreign_musl",
+              "data": [],
               "lib_name": "pcprobe_only_foreign",
               "libs": [],
               "pkgconfig": [
@@ -621,6 +639,7 @@
             "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
             "attributes": {
               "path": "libs/pcprobe_unplaced_default",
+              "data": [],
               "lib_name": "pcprobe_unplaced",
               "libs": [],
               "pkgconfig": [
@@ -638,6 +657,7 @@
             "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
             "attributes": {
               "path": "libs/pcprobe_unplaced_clang",
+              "data": [],
               "lib_name": "pcprobe_unplaced",
               "libs": [],
               "pkgconfig": [
@@ -655,6 +675,7 @@
             "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
             "attributes": {
               "path": "libs/pcprobe_unplaced_musl",
+              "data": [],
               "lib_name": "pcprobe_unplaced",
               "libs": [],
               "pkgconfig": [
@@ -683,6 +704,7 @@
             "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
             "attributes": {
               "path": "libs/pcprobe_unreadable_default",
+              "data": [],
               "lib_name": "pcprobe_unreadable",
               "libs": [],
               "pkgconfig": [
@@ -700,6 +722,7 @@
             "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
             "attributes": {
               "path": "libs/pcprobe_unreadable_clang",
+              "data": [],
               "lib_name": "pcprobe_unreadable",
               "libs": [],
               "pkgconfig": [
@@ -717,6 +740,7 @@
             "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
             "attributes": {
               "path": "libs/pcprobe_unreadable_musl",
+              "data": [],
               "lib_name": "pcprobe_unreadable",
               "libs": [],
               "pkgconfig": [
@@ -745,6 +769,7 @@
             "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
             "attributes": {
               "path": "libs/zlib_default",
+              "data": [],
               "lib_name": "zlib",
               "libs": [],
               "pkgconfig": [],
@@ -760,6 +785,7 @@
             "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
             "attributes": {
               "path": "libs/zlib_clang",
+              "data": [],
               "lib_name": "zlib",
               "libs": [],
               "pkgconfig": [],
@@ -775,6 +801,7 @@
             "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
             "attributes": {
               "path": "libs/zlib_musl",
+              "data": [],
               "lib_name": "zlib",
               "libs": [],
               "pkgconfig": [],
@@ -790,6 +817,195 @@
             "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_alias_repo",
             "attributes": {
               "lib_name": "zlib",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl"
+              ]
+            }
+          },
+          "dataprobe_default": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
+            "attributes": {
+              "path": "libs/dataprobe_default",
+              "data": [
+                "lib/clang/*/include/**"
+              ],
+              "lib_name": "dataprobe",
+              "libs": [],
+              "pkgconfig": [],
+              "toolchain": "default",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl"
+              ]
+            }
+          },
+          "dataprobe_clang": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
+            "attributes": {
+              "path": "libs/dataprobe_clang",
+              "data": [
+                "lib/clang/*/include/**"
+              ],
+              "lib_name": "dataprobe",
+              "libs": [],
+              "pkgconfig": [],
+              "toolchain": "clang",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl"
+              ]
+            }
+          },
+          "dataprobe_musl": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
+            "attributes": {
+              "path": "libs/dataprobe_musl",
+              "data": [
+                "lib/clang/*/include/**"
+              ],
+              "lib_name": "dataprobe",
+              "libs": [],
+              "pkgconfig": [],
+              "toolchain": "musl",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl"
+              ]
+            }
+          },
+          "dataprobe": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_alias_repo",
+            "attributes": {
+              "lib_name": "dataprobe",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl"
+              ]
+            }
+          },
+          "dataprobe_no_match_default": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
+            "attributes": {
+              "path": "libs/dataprobe_no_match_default",
+              "data": [
+                "share/nothing/**"
+              ],
+              "lib_name": "dataprobe_no_match",
+              "libs": [],
+              "pkgconfig": [],
+              "toolchain": "default",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl"
+              ]
+            }
+          },
+          "dataprobe_no_match_clang": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
+            "attributes": {
+              "path": "libs/dataprobe_no_match_clang",
+              "data": [
+                "share/nothing/**"
+              ],
+              "lib_name": "dataprobe_no_match",
+              "libs": [],
+              "pkgconfig": [],
+              "toolchain": "clang",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl"
+              ]
+            }
+          },
+          "dataprobe_no_match_musl": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
+            "attributes": {
+              "path": "libs/dataprobe_no_match_musl",
+              "data": [
+                "share/nothing/**"
+              ],
+              "lib_name": "dataprobe_no_match",
+              "libs": [],
+              "pkgconfig": [],
+              "toolchain": "musl",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl"
+              ]
+            }
+          },
+          "dataprobe_no_match": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_alias_repo",
+            "attributes": {
+              "lib_name": "dataprobe_no_match",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl"
+              ]
+            }
+          },
+          "shonly_default": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
+            "attributes": {
+              "path": "libs/shonly_default",
+              "data": [],
+              "lib_name": "shonly",
+              "libs": [],
+              "pkgconfig": [],
+              "toolchain": "default",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl"
+              ]
+            }
+          },
+          "shonly_clang": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
+            "attributes": {
+              "path": "libs/shonly_clang",
+              "data": [],
+              "lib_name": "shonly",
+              "libs": [],
+              "pkgconfig": [],
+              "toolchain": "clang",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl"
+              ]
+            }
+          },
+          "shonly_musl": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
+            "attributes": {
+              "path": "libs/shonly_musl",
+              "data": [],
+              "lib_name": "shonly",
+              "libs": [],
+              "pkgconfig": [],
+              "toolchain": "musl",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl"
+              ]
+            }
+          },
+          "shonly": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_alias_repo",
+            "attributes": {
+              "lib_name": "shonly",
               "toolchains": [
                 "default",
                 "clang",

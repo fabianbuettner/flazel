@@ -196,9 +196,33 @@
               } > $dev/lib/pkgconfig/pcprobe-unreadable.pc
             '';
 
+        # Data under lib/clang/<major>/include, nested included, beside decoys the data
+        # pattern must not select.
+        dataProbe = pkgs.runCommand "flazel-data-probe" { } ''
+          mkdir -p $out/lib/clang/23/include/sub $out/lib/clang/23/other
+          printf 'flazel data ok' > $out/lib/clang/23/include/a.h
+          echo x > $out/lib/clang/23/include/sub/b.inc
+          echo x > $out/lib/clang/23/include/c
+          echo x > $out/lib/clang/23/other/no.h
+          echo x > $out/lib/other
+        '';
+
+        # A shared object and no archive.
+        sharedOnlyProbe = pkgs.runCommandCC "flazel-shared-only-probe" { } ''
+          mkdir -p $out/lib
+          echo 'int shonly(void) { return 0; }' > shonly.c
+          $CC -shared -fPIC -o $out/lib/libshonly.so shonly.c
+        '';
+
+        dataLibs = {
+          dataprobe = dataProbe;
+          dataprobe_no_match = dataProbe;
+          shonly = sharedOnlyProbe;
+        };
+
         gccArgs = {
           inherit pkgs;
-          nixpkgsLibs = {
+          nixpkgsLibs = dataLibs // {
             headers_probe = headersProbe;
             zlib = pkgs.zlib;
             # One package, declared five ways in MODULE.bazel.
@@ -271,6 +295,61 @@
             done
             [ "$failed" = 0 ] && echo ok > $out
           '';
+
+        # @dataprobe//:data is exactly the files its pattern selects, on a dynamic and the
+        # musl static toolchain, and #embed finds one by its exec path; a pattern matching
+        # nothing, or none at all, fails analysis naming the package. On the static
+        # toolchain, a package with shared objects and no archive fails analysis too.
+        mkDataCheck =
+          { name, cfg }:
+          mkShellCheck {
+            inherit name;
+            variant = variants.default;
+            shell.toolchains.default = cfg;
+            script = ''
+              p=(--platforms=@local_config_cc_default//:platform)
+              bazel build "''${p[@]}" //data:data_list //data:data_embed || fail "could not build //data"
+              printf '%s\n' clang/23/include/a.h clang/23/include/c clang/23/include/sub/b.inc > $TMPDIR/want
+              echo "data: $(paste -sd' ' bazel-bin/data/data_list.txt)"
+              diff -u $TMPDIR/want bazel-bin/data/data_list.txt || fail "@dataprobe//:data is not the files its pattern selects"
+              got=$(./bazel-bin/data/data_embed)
+              echo "data_embed: $got"
+              [ "$got" = "flazel data ok" ] || fail "data_embed printed $got"
+              # $1 fails analysis with the message $2.
+              refused() {
+                if bazel build "''${p[@]}" --nobuild "$1" 2>$TMPDIR/refused.err; then
+                  fail "$1 was analysed"
+                elif grep -qF -- "$2" $TMPDIR/refused.err; then
+                  echo "$1 refused: $2"
+                else
+                  cat $TMPDIR/refused.err >&2
+                  fail "$1 failed for another reason"
+                fi
+              }
+              refused //data:no_match 'The data patterns ["share/nothing/**"] of nix_cc.package(name = "dataprobe_no_match") match no file.'
+              refused //data:no_data 'nix_cc.package(name = "zlib") declares no data.'
+              ${pkgs.lib.optionalString cfg.static ''
+                refused @shonly//:shonly 'shonly (${sharedOnlyProbe.name}) ships shared objects but no static archive'
+              ''}
+            '';
+          };
+        dataChecks = {
+          data-gcc = mkDataCheck {
+            name = "data-gcc";
+            cfg = gccCfg;
+          };
+          data-musl = mkDataCheck {
+            name = "data-musl";
+            cfg = flazel.lib.cc.mkConfig (
+              staticArgs
+              // {
+                nixpkgsLibs = dataLibs // {
+                  zlib = pkgs.pkgsStatic.zlib;
+                };
+              }
+            );
+          };
+        };
 
         clangArgs = {
           inherit pkgs;
@@ -461,14 +540,12 @@
                 [ "$inputs" = "zlib_$tc// " ] || fail "depends on $inputs, want zlib_$tc only"
                 [ "$linked" = "$zlib" ] || fail "zlib $linked, want $zlib"
                 if [ "$zlib" = static ]; then
-                  # The archive linked holds pkgsStatic's libz.a, member for member.
-                  local linked_a want_a=${pkgs.pkgsStatic.zlib}/lib/libz.a m
-                  linked_a=$(echo "$(bazel info output_base)/external/"*"zlib_$tc/lib/"*.a)
-                  [ "$(ar t "$linked_a" | sort)" = "$(ar t $want_a | sort)" ] \
-                    || fail "linked archive members differ from $want_a"
-                  for m in $(ar t $want_a); do
-                    cmp -s <(ar p "$linked_a" $m) <(ar p $want_a $m) || fail "$m differs from $want_a"
-                  done
+                  # The static form linked is a GROUP naming pkgsStatic's libz.a alone.
+                  local form named
+                  form=$(echo "$(bazel info output_base)/external/"*"zlib_$tc/static/libzlib.a")
+                  named=$(grep -v -x -e 'GROUP (' -e ')' "$form" || true)
+                  head -1 "$form" | grep -qx 'GROUP (' || fail "$form is not a GROUP script"
+                  [ "$named" = "${pkgs.pkgsStatic.zlib}/lib/libz.a" ] || fail "$form names $named"
                 fi
               }
 
@@ -3070,6 +3147,7 @@
           // relocationChecks
           // staticLinkFlagsChecks
           // embedChecks
+          // dataChecks
           // sanitizerChecks
           // {
             sanitizers-probe = sanitizersProbe;

@@ -177,6 +177,11 @@ use_repo(nix_cc, "poppler", "zlib")
   pkgconf cannot read, one naming only directories outside the package, or one naming a
   directory inside it but under neither `include/` nor `lib/` fails the library's analysis,
   naming the module.
+- `data`: patterns passed unchanged to Bazel's `glob()` in the generated BUILD, relative to
+  the repository's root (`include/`, `lib/`); the files they match are `@<name>//:data`.
+  `data = ["lib/clang/*/include/**"]` on libclang gives Clang's resource headers, nested ones
+  included, and nothing else under `lib/clang/<major>/`. Patterns matching no file, or none
+  declared, make `:data` fail analysis, naming the package. No package may be named `data`.
 
 Modules are named, not taken from every `.pc` file a package ships, because one package's
 modules can disagree: poppler's `cpp` and `glib` bindings each ship a `poppler-document.h`, and
@@ -184,6 +189,13 @@ a union of their directories would pick one silently.
 
 Without `pkgconfig` the generated target is unchanged: `include/` alone, as before the
 attribute existed.
+
+Each repository holds the package's headers under `include/`, its library directory as
+`lib/`, and its static form as `static/lib<name>.a`: a GNU ld `GROUP ( ... )` script naming
+every archive of the package and of its propagated closure, which the linker resolves in any
+order. A `static = true` toolchain links the static form. There, a package whose closure ships
+shared objects but no archive fails analysis, naming the package, rather than leaving its
+symbols undefined at a later link.
 
 ## Quick Start (Rust)
 

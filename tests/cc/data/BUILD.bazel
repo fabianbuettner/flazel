@@ -1,0 +1,56 @@
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
+
+# A nixpkgs package's data files (nix_cc.package data), each relative to the lib/ it
+# lies under.
+genrule(
+    name = "data_list",
+    srcs = ["@dataprobe//:data"],
+    outs = ["data_list.txt"],
+    cmd = "for f in $(SRCS); do echo $${f#*/lib/}; done | LC_ALL=C sort > $@",
+)
+
+# #embed of a data file by its exec path, as a consumer that generates the directive does.
+genrule(
+    name = "data_embed_src",
+    srcs = ["@dataprobe//:data"],
+    outs = ["data_embed.c"],
+    cmd = """for f in $(execpaths @dataprobe//:data); do
+  case $$f in */include/a.h) header=$$f ;; esac
+done
+cat > $@ <<EOF
+#include <stdio.h>
+static const char data[] = {
+#embed <$$header>
+};
+int main(void) {
+  printf("%.*s\\\\n", (int)sizeof data, data);
+  return 0;
+}
+EOF""",
+)
+
+# Bazel 8's builtin cc_binary has no additional_compiler_inputs.
+cc_library(
+    name = "data_embed_main",
+    srcs = [":data_embed_src"],
+    additional_compiler_inputs = ["@dataprobe//:data"],
+    copts = ["-std=c23"],
+)
+
+cc_binary(
+    name = "data_embed",
+    deps = [":data_embed_main"],
+)
+
+# Each fails analysis, naming the package.
+filegroup(
+    name = "no_match",
+    srcs = ["@dataprobe_no_match//:data"],
+    tags = ["manual"],
+)
+
+filegroup(
+    name = "no_data",
+    srcs = ["@zlib//:data"],
+    tags = ["manual"],
+)

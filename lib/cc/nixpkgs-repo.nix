@@ -4,10 +4,9 @@
 # - MODULE.bazel declaring the module
 # - its BUILD file (constants.nix generatedBuild) with cc_library/cc_import rules
 # - include/ directory with headers
-# - lib/ directory with static or dynamic libraries
-#
-# For static builds, the package and its transitive static closure are merged
-# into a single archive. For dynamic builds, libraries are symlinked directly.
+# - lib/, the package's library directory
+# - static/lib<name>.a, its static form: a GNU ld GROUP script naming the archives of
+#   the package and its propagated closure, absent when that closure has none
 #
 # Usage:
 #   repo = flazel.lib.mkNixpkgsRepo {
@@ -27,9 +26,19 @@
 let
   inherit (import ../core/constants.nix) generatedBuild;
   # Where a package keeps its libraries: the `lib` output when it splits one out
-  # (e.g. brotli), otherwise `out`. Resolving `out` alone dropped split-output
-  # libs from the static closure.
+  # (e.g. brotli), otherwise `out`.
   archiveOutput = p: p.lib or p.out or p;
+  # Where its archives may be: also a `static` output (zlib's libz.a). Resolving `out`
+  # alone dropped split-output archives from the static closure.
+  archiveDirs =
+    p:
+    map (o: "${p.${o}}/lib") (
+      builtins.filter (o: builtins.elem o (p.outputs or [ "out" ])) [
+        "static"
+        "lib"
+        "out"
+      ]
+    );
 
   devPkg = pkg.dev or pkg;
   libPkg = archiveOutput pkg;
@@ -44,19 +53,18 @@ let
   # extensionless files.
   hdrsGlob = ''glob(["include/**"] + [d + "/**" for d in INCLUDES], allow_empty = True)'';
 
-  # Check if a package is a library (has a lib/ with archives).
-  isLibrary =
-    dep:
-    let
-      depLib = archiveOutput dep;
-    in
-    builtins.pathExists "${depLib}/lib"
-    && (dep.pname or dep.name or "") != ""
-    && (dep.pname or dep.name or "") != "bash";
+  # Every generated BUILD's :data (nix_cc.package data).
+  dataLoad = ''load("@flazel//bazel/cc:package_data.bzl", "package_data")'';
+  dataTarget = ''package_data(name = "data", package = "${name}", patterns = DATA)'';
 
-  # Get transitive deps (only needed for static linking)
-  # Filter to only include actual libraries
-  transitiveDeps = if static then builtins.filter isLibrary (getTransitiveDeps pkg) else [ ];
+  # Whether a dependency has a lib/ is left to build time: builtins.pathExists on a
+  # store path realises it (import from derivation).
+  isLibrary = dep: (dep.pname or dep.name or "") != "" && (dep.pname or dep.name or "") != "bash";
+
+  closureArchiveDirs = pkgs.lib.unique (
+    archiveDirs pkg
+    ++ builtins.concatMap archiveDirs (builtins.filter isLibrary (getTransitiveDeps pkg))
+  );
 
   # Every output a pkg-config file of this package can describe, own -I directories included.
   ownOutputs = pkgs.lib.unique [
@@ -67,14 +75,11 @@ let
 
   # Describe each pkg-config module the package ships in pkgconfig.json: the -I directories
   # its own Cflags name, as `includes` relative to this repo when they lie under the
-  # package's include/ or lib/, as `foreign` when they lie in another store path, and as
-  # `unplaced` when they lie in the package but under neither. The repository rule picks
-  # the modules a consumer names; Nix cannot know them. Requires lines are dropped before
-  # pkgconf reads a file: they name other packages, whose .pc files are not here and whose
-  # directories come from those packages' own repos.
-  #
-  # A lib/ directory is placed in the repo where the dynamic layout already has it, through
-  # the lib symlink; the static layout's lib/ holds only the merged archive, so it is linked.
+  # package's include/ or lib/ (the lib symlink), as `foreign` when they lie in another
+  # store path, and as `unplaced` when they lie in the package but under neither. The
+  # repository rule picks the modules a consumer names; Nix cannot know them. Requires
+  # lines are dropped before pkgconf reads a file: they name other packages, whose .pc
+  # files are not here and whose directories come from those packages' own repos.
   describePkgconfig = ''
     pcdir=$TMPDIR/pkgconfig
     mkdir -p "$pcdir"
@@ -124,11 +129,7 @@ let
             ${devPkg}/include | ${devPkg}/include/*)
               rel="include''${dir#${devPkg}/include}" ;;
             ${libPkg}/lib | ${libPkg}/lib/*)
-              rel="lib''${dir#${libPkg}/lib}"
-              if [ -e "$dir" ] && [ ! -e "$out/$rel" ]; then
-                mkdir -p "$(dirname "$out/$rel")"
-                ln -s "$dir" "$out/$rel"
-              fi ;;
+              rel="lib''${dir#${libPkg}/lib}" ;;
             ${pkgs.lib.concatMapStringsSep " | " (o: "${o} | ${o}/*") ownOutputs})
               unplaced+=("$dir"); continue ;;
             *)
@@ -157,9 +158,12 @@ let
   # case can drop it without a second copy of the rule.
   dynamicBuildContent = linkoptsAttr: ''
     load("@rules_cc//cc:cc_library.bzl", "cc_library")
-    load(":package_attrs.bzl", "INCLUDES", "SHARED_LIB_PATTERNS")
+    ${dataLoad}
+    load(":package_attrs.bzl", "DATA", "INCLUDES", "SHARED_LIB_PATTERNS")
 
     ${packageDecl}
+
+    ${dataTarget}
 
     cc_library(
         name = "${name}",
@@ -174,75 +178,72 @@ let
     )
   '';
 
-  # Path (relative to $out) of the single merged archive produced for a static
-  # library repo.
-  mergedArchive = "lib/lib${name}.a";
+  # Path (relative to $out) of the static form.
+  staticForm = "static/lib${name}.a";
 
-  # Merge the package's own archive(s) and its whole transitive static closure
-  # into ONE archive. A single archive is order-independent at link time: the
-  # linker resolves references between its members regardless of member order,
-  # so no cc_import ordering, link grouping, or --start-group is needed, and the
-  # generated BUILD carries just one cc_import. `ar -M` (addlib) merges archives
-  # member-wise and preserves duplicate member names, unlike extract+rearchive
-  # which would clobber same-named objects. Cross-repo duplicate objects (a lib
-  # bundled into several repos) stay harmless: without alwayslink the linker
-  # pulls each on demand and the first definition wins.
-  mergeStaticLibs = ''
-    mkdir -p $out/lib
-    archives=
-    collect() {
-      local libdir="$1"
-      [ -d "$libdir" ] || return 0
-      for a in "$libdir"/*.a; do
-        [ -e "$a" ] && archives="$archives $a"
-      done
-    }
-    collect "${libPkg}/lib"
-    ${builtins.concatStringsSep "\n" (map (dep: ''collect "${archiveOutput dep}/lib"'') transitiveDeps)}
-    if [ -n "$archives" ]; then
-      {
-        echo "create $out/${mergedArchive}"
-        for a in $archives; do echo "addlib $a"; done
-        echo "save"
-        echo "end"
-      } | ar -M
-      ranlib "$out/${mergedArchive}"
+  # The static form is a GROUP script rather than a merged archive: the linker resolves
+  # references between the archives a GROUP names regardless of their order, as it does
+  # between one archive's members, and nothing is copied. Also notes in `shared` whether
+  # the closure ships shared objects.
+  writeStaticForm = ''
+    archives=() shared=
+    for d in ${pkgs.lib.escapeShellArgs closureArchiveDirs}; do
+      [ -d "$d" ] || continue
+      for f in "$d"/*.a; do [ -e "$f" ] && archives+=("$f"); done
+      for f in "$d"/*.so "$d"/*.so.* "$d"/*.dylib; do [ -e "$f" ] && shared=1; done
+    done
+    if [ ''${#archives[@]} -gt 0 ]; then
+      mkdir -p $out/static
+      { echo "GROUP ("; printf '%s\n' "''${archives[@]}"; echo ")"; } > $out/${staticForm}
     fi
   '';
 
-  # Symlink the library directory and write the matching BUILD file: one build-time
-  # test of lib/ serves both. Build-time on purpose -- builtins.pathExists on a store
-  # path realises it (import from derivation).
-  generateDynamicBuild = ''
+  # The package's library directory as lib/, every toolchain.
+  linkLibDir = ''
     if [ -d "${libPkg}/lib" ]; then
       ln -s "${libPkg}/lib" $out/lib
+    else
+      mkdir -p $out/lib
+    fi
+  '';
+
+  # Build-time on purpose: builtins.pathExists on a store path realises it (import from
+  # derivation).
+  generateDynamicBuild = ''
+    linkopts=none
+    for f in "${libPkg}"/lib/*.so "${libPkg}"/lib/*.so.* "${libPkg}"/lib/*.dylib; do
+      [ -e "$f" ] && linkopts=rpath
+    done
+    if [ $linkopts = rpath ]; then
       cat > $out/${generatedBuild} <<'DYNEOF'
     ${dynamicBuildContent rpathAttr}
     DYNEOF
     else
-      # Header-only: nothing to point an rpath at, and no .so to resolve.
-      mkdir -p $out/lib
+      # No shared object: nothing to point an rpath at.
       cat > $out/${generatedBuild} <<'DYNHEADERONLY'
     ${dynamicBuildContent ""}
     DYNHEADERONLY
     fi
   '';
 
-  # Generate the BUILD file for a static repo. One merged archive (when present)
-  # becomes one cc_import wrapped in the cc_library; a header-only package (no
-  # archives) is just the cc_library with its includes.
+  # A static repo's BUILD: the static form as one cc_import; a closure with shared
+  # objects but no archive fails analysis naming the package, rather than linking a
+  # headers-only stand-in that leaves the symbols undefined; neither is header-only.
   generateStaticBuild = ''
-    if [ -e "$out/${mergedArchive}" ]; then
+    if [ -e "$out/${staticForm}" ]; then
       cat > $out/${generatedBuild} <<'STATICEOF'
     load("@rules_cc//cc:cc_library.bzl", "cc_library")
     load("@rules_cc//cc:cc_import.bzl", "cc_import")
-    load(":package_attrs.bzl", "INCLUDES")
+    ${dataLoad}
+    load(":package_attrs.bzl", "DATA", "INCLUDES")
 
     ${packageDecl}
 
+    ${dataTarget}
+
     cc_import(
         name = "${name}_archive",
-        static_library = "${mergedArchive}",
+        static_library = "${staticForm}",
     )
 
     cc_library(
@@ -252,13 +253,30 @@ let
         deps = [":${name}_archive"],
     )
     STATICEOF
-    else
-      # Header-only library - just a cc_library with includes.
-      cat > $out/${generatedBuild} <<'HEADERONLY'
-    load("@rules_cc//cc:cc_library.bzl", "cc_library")
-    load(":package_attrs.bzl", "INCLUDES")
+    elif [ -n "$shared" ]; then
+      cat > $out/${generatedBuild} <<'NOARCHIVE'
+    load("@flazel//bazel/cc:missing.bzl", "missing_library")
+    ${dataLoad}
+    load(":package_attrs.bzl", "DATA")
 
     ${packageDecl}
+
+    ${dataTarget}
+
+    missing_library(
+        name = "${name}",
+        message = ${builtins.toJSON noArchiveMessage},
+    )
+    NOARCHIVE
+    else
+      cat > $out/${generatedBuild} <<'HEADERONLY'
+    load("@rules_cc//cc:cc_library.bzl", "cc_library")
+    ${dataLoad}
+    load(":package_attrs.bzl", "DATA", "INCLUDES")
+
+    ${packageDecl}
+
+    ${dataTarget}
 
     cc_library(
         name = "${name}",
@@ -268,15 +286,12 @@ let
     HEADERONLY
     fi
   '';
+
+  noArchiveMessage = "${name} (${pkg.name or name}) ships shared objects but no static archive, in its own outputs or its propagated closure, so it has no static form.";
 in
 pkgs.runCommand "nixpkgs-${name}"
   {
-    # ar/ranlib to merge the static archive (build-time host tools; the archive
-    # format is arch-independent, so host binutils handles musl/cross archives).
-    nativeBuildInputs = [
-      pkgs.buildPackages.pkgconf-unwrapped
-    ]
-    ++ pkgs.lib.optionals static [ pkgs.binutils ];
+    nativeBuildInputs = [ pkgs.buildPackages.pkgconf-unwrapped ];
   }
   ''
     mkdir -p $out
@@ -301,19 +316,9 @@ pkgs.runCommand "nixpkgs-${name}"
       done
     fi
 
-    ${
-      if static then
-        ''
-          # Static: merge the archive closure into one .a, then generate the BUILD file.
-          ${mergeStaticLibs}
-          ${generateStaticBuild}
-        ''
-      else
-        ''
-          # Dynamic: symlink the libraries, then generate the BUILD file.
-          ${generateDynamicBuild}
-        ''
-    }
+    ${linkLibDir}
+    ${writeStaticForm}
+    ${if static then generateStaticBuild else generateDynamicBuild}
 
     ${describePkgconfig}
   ''
