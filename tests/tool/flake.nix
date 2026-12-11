@@ -423,10 +423,11 @@
                   else
                     echo '[]' > flazel-archives.json
                   fi
-                  # The next variant cannot make its .nix-bazel-deps.
-                  if [ -n "''${DEPS_DIR_FILE-}" ] && [ $where = tree ]; then
-                    rm -r .nix-bazel-deps
-                    touch .nix-bazel-deps
+                  # The next variant cannot make the setup's state directory.
+                  if [ -n "''${STATE_DIR_FILE-}" ] && [ $where = tree ]; then
+                    state=$(dirname "$(readlink .bazelrc.flazel)")
+                    rm -r "$state"
+                    touch "$state"
                   fi
                 ''
             );
@@ -457,6 +458,13 @@
               # The default shell's setup, which is no change the app makes.
               nix develop --command true
               cp -r . $TMPDIR/prepared
+              # The setup's state directory, outside the project.
+              [ -L .bazelrc.flazel ] || {
+                echo "FAIL: the default shell's setup made no .bazelrc.flazel" >&2
+                exit 1
+              }
+              state=$(dirname "$(readlink .bazelrc.flazel)")
+              cp -r "$state" $TMPDIR/prepared-state
               failed=0
               status=0
               # Every process of the stand-in's process group, or of the variant
@@ -657,6 +665,10 @@
                   echo "FAIL: the project changed" >&2
                   failed=1
                 }
+                diff -r $TMPDIR/prepared-state "$state" || {
+                  echo "FAIL: the setup's state directory changed" >&2
+                  failed=1
+                }
               }
 
               # The app refreshes the default lock on purpose; what no step may do is
@@ -756,6 +768,288 @@
             _: variant: pkgs.lib.nameValuePair "nix_tool${variant.suffix}" (mkToolCheck variant)
           ) supported
           // {
+            # Entering the dev shell clears what flazel wrote into an old
+            # in-workspace .nix-bazel-deps and nothing else, following no link:
+            # a real directory named flazel stays, as do a user's file and every
+            # link's target, among them a package loading an undeclared
+            # repository. With no .bazelignore, `//...` builds. A directory that
+            # held only flazel's entries goes.
+            old-layout =
+              let
+                hook = pkgs.writeText "hook-default" (mkShell [ ] variants.default).shellHook;
+                files = [
+                  "cc_toolchains.json"
+                  ".bazelrc.nix"
+                  ".toolchain-marker"
+                  "cc_default_toolchain"
+                  ".cache-stamp"
+                  ".bazelrc.nix.tmp.12"
+                  ".bazelrc.nix.new.34"
+                ];
+                links = [
+                  "toolchains"
+                  "perl"
+                  "libs.tmp.56"
+                ];
+                dirs = [
+                  "libs"
+                  "repo-cache"
+                  "registry"
+                ];
+                leftovers = files ++ links ++ dirs;
+              in
+              pkgs.stdenv.mkDerivation {
+                name = "flazel-old-layout";
+                src = ./.;
+                nativeBuildInputs = [
+                  variants.default.bazel
+                  pkgs.gnused
+                ];
+                buildPhase = ''
+                  export HOME=$TMPDIR
+                  deps=.nix-bazel-deps
+                  fail() {
+                    echo "FAIL: $*" >&2
+                    exit 1
+                  }
+                  [ ! -e .bazelignore ] || fail "the workspace has a .bazelignore"
+                  # Every leftover, its link targets outside the workspace.
+                  old() {
+                    mkdir -p $deps $TMPDIR/targets
+                    for f in ${toString files}; do touch $deps/$f; done
+                    for l in ${toString links}; do
+                      mkdir -p $TMPDIR/targets/$l
+                      touch $TMPDIR/targets/$l/kept
+                      ln -s $TMPDIR/targets/$l $deps/$l
+                    done
+                    for d in ${toString dirs}; do
+                      mkdir -p $deps/$d
+                      touch $deps/$d/content
+                    done
+                  }
+                  gone() {
+                    for o in ${toString leftovers}; do
+                      [ ! -e $deps/$o ] && [ ! -L $deps/$o ] || fail "$deps/$o is left"
+                    done
+                    for l in ${toString links}; do
+                      [ -e $TMPDIR/targets/$l/kept ] || fail "the target of $l was removed"
+                    done
+                  }
+
+                  old
+                  mkdir $deps/flazel
+                  touch $deps/flazel/kept $deps/keep-me
+                  . ${hook} >/dev/null 2>$TMPDIR/err
+                  gone
+                  [ -e $deps/flazel/kept ] || fail "a real directory named flazel was removed"
+                  [ -e $deps/keep-me ] || fail "a user's file was removed"
+                  grep -F "$deps is no longer flazel's; it still holds: flazel keep-me" $TMPDIR/err \
+                    || fail "no notice naming what is left: $(cat $TMPDIR/err)"
+                  echo "ok: a real directory named flazel and a user's file stay"
+
+                  # A directory under one of flazel's file names is not flazel's.
+                  mkdir $deps/.bazelrc.nix
+                  touch $deps/.bazelrc.nix/mine
+                  . ${hook} >/dev/null 2>&1
+                  [ -e $deps/.bazelrc.nix/mine ] || fail "a user's file under a flazel file name was removed"
+                  rm -r $deps/.bazelrc.nix
+                  echo "ok: a directory under a flazel file name stays"
+
+                  rm -r $deps/flazel
+                  old
+                  stale=$TMPDIR/old-flazel
+                  mkdir $stale
+                  echo 'load("@not_declared//:defs.bzl", "nothing")' > $stale/BUILD.bazel
+                  ln -s $stale $deps/flazel
+                  . ${hook} >/dev/null
+                  gone
+                  [ ! -L $deps/flazel ] || fail "the stale flazel link is left"
+                  [ -e $stale/BUILD.bazel ] || fail "the stale link's target was removed"
+                  [ -e $deps/keep-me ] || fail "a user's file was removed"
+                  bazel build //...
+                  bazel shutdown
+                  echo "ok: the stale flazel link is gone and //... builds"
+
+                  rm $deps/keep-me
+                  old
+                  . ${hook} >/dev/null
+                  [ ! -e $deps ] || fail "$deps holding only flazel's entries is left: $(ls -A $deps)"
+                  echo "ok: a directory of flazel's entries alone is removed"
+
+                  # A link named .nix-bazel-deps is left alone, with a notice.
+                  old
+                  mv $deps $TMPDIR/linked-deps
+                  ln -s $TMPDIR/linked-deps $deps
+                  . ${hook} >/dev/null 2>$TMPDIR/err
+                  grep -F "$deps is a link; flazel leaves it alone." $TMPDIR/err \
+                    || fail "no notice for a linked $deps: $(cat $TMPDIR/err)"
+                  [ -L $deps ] && [ -e $TMPDIR/linked-deps/cc_toolchains.json ] \
+                    || fail "a linked $deps or its target was changed"
+                  rm $deps
+                  echo "ok: a linked $deps is left alone"
+                '';
+                installPhase = "touch $out";
+              };
+
+            # Entering the dev shell, from the workspace root or a subdirectory,
+            # writes exactly one thing in the workspace: .bazelrc.flazel, a link
+            # to the bazelrc in the state directory named by the root's real
+            # path. It restores the caller's directory.
+            workspace-writes =
+              let
+                hook = pkgs.writeText "hook-default" (mkShell [ ] variants.default).shellHook;
+              in
+              pkgs.runCommand "flazel-workspace-writes"
+                {
+                  src = ./.;
+                  nativeBuildInputs = [ variants.default.bazel ];
+                }
+                ''
+                  export HOME=$TMPDIR
+                  cp -r $src $TMPDIR/ws
+                  chmod -R u+w $TMPDIR/ws
+                  # Reached through a link, so only the real path keys the state.
+                  ln -s $TMPDIR/ws $TMPDIR/via
+                  cd $TMPDIR/via
+                  real=$(pwd -P)
+                  want="$HOME/.cache/flazel/workspaces/ws-$(printf %s "$real" | sha256sum | cut -c1-16)/bazelrc"
+                  failed=0
+                  snapshot() {
+                    (cd $TMPDIR/ws && find . -printf '%p %y %l\n' | sort)
+                  }
+                  # An unwritable cache directory: two flazel lines, one for the
+                  # repository cache and one for the rc, each after the failing
+                  # command's own error; no link, and an existing link untouched.
+                  mkdir $TMPDIR/ro
+                  chmod 555 $TMPDIR/ro
+                  for existing in none /elsewhere/bazelrc; do
+                    rm -f .bazelrc.flazel
+                    [ $existing = none ] || ln -s $existing .bazelrc.flazel
+                    XDG_CACHE_HOME=$TMPDIR/ro bash -c '. ${hook}' >/dev/null 2>$TMPDIR/err
+                    now=$(readlink .bazelrc.flazel || echo none)
+                    if [ "$now" != $existing ]; then
+                      echo "FAIL: read-only cache, link $existing: now $now"
+                      failed=1
+                    elif ! grep -q "^flazel: cannot write $TMPDIR/ro/flazel/workspaces/ws-.*/bazelrc; .* is left as it was.$" $TMPDIR/err \
+                      || ! grep -qxF "flazel: cannot seed the repository cache $TMPDIR/ro/flazel/repo-cache." $TMPDIR/err \
+                      || [ "$(grep -c '^flazel: ' $TMPDIR/err)" != 2 ] \
+                      || ! grep -q "Permission denied" $TMPDIR/err; then
+                      echo "FAIL: read-only cache, link $existing: no error:"; cat $TMPDIR/err
+                      failed=1
+                    else
+                      echo "ok: read-only cache, link $existing: left as it was"
+                    fi
+                  done
+
+                  for from in . subdir/deeper; do
+                    rm -f .bazelrc.flazel
+                    mkdir -p "$from"
+                    before=$(snapshot)
+                    want_cwd=$(cd "$from" && pwd)
+                    after_cwd=$(cd "$from" && . ${hook} >/dev/null && pwd)
+                    changes=$(diff <(echo "$before") <(snapshot) || true)
+                    added=$(sed -n 's/^> //p' <<<"$changes")
+                    removed=$(sed -n 's/^< //p' <<<"$changes")
+                    if [ "$added" != "./.bazelrc.flazel l $want" ] || [ -n "$removed" ]; then
+                      echo "FAIL: from $from: added [$added], removed [$removed], want [./.bazelrc.flazel l $want]"
+                      failed=1
+                    elif [ "$after_cwd" != "$want_cwd" ]; then
+                      echo "FAIL: from $from: left the shell in $after_cwd"
+                      failed=1
+                    elif [ ! -f "$want" ]; then
+                      echo "FAIL: from $from: $want is not a file"
+                      failed=1
+                    else
+                      echo "ok: from $from: only .bazelrc.flazel -> $want"
+                    fi
+                  done
+                  [ $failed = 0 ]
+                  touch $out
+                '';
+
+            # Outside any workspace the dev shell skips its setup with a notice
+            # and writes nothing, while the consumer shellHook still runs; the
+            # build refuses, naming the markers, before writing anything.
+            no-workspace =
+              let
+                shell = mkShell [ ] variants.default;
+                hook = pkgs.writeText "hook-default" shell.shellHook;
+                build = pkgs.writeText "build-phase" (mkToolCheck variants.default).buildPhase;
+              in
+              pkgs.runCommand "flazel-no-workspace"
+                {
+                  nativeBuildInputs = [ variants.default.bazel ];
+                }
+                ''
+                  export HOME=$TMPDIR
+                  mkdir $TMPDIR/nows
+                  cd $TMPDIR/nows
+                  failed=0
+                  status=0
+                  got=$(bash -c '. ${hook} >/dev/null 2>'$TMPDIR/err'; echo "deps=''${FLAZEL_DEPS_DIR-unset}"; type flazel_link >/dev/null && echo helpers; pwd') \
+                    || status=$?
+                  if [ $status != 0 ]; then
+                    echo "FAIL: shell: exited $status"; cat $TMPDIR/err; failed=1
+                  elif ! grep -qF "flazel: no Bazel workspace at or above $PWD" $TMPDIR/err; then
+                    echo "FAIL: shell: no notice:"; cat $TMPDIR/err; failed=1
+                  elif [ -n "$(ls -A)" ] || [ -e $HOME/.cache/flazel ]; then
+                    echo "FAIL: shell: wrote $(ls -A) $(ls -A $HOME/.cache 2>/dev/null)"; failed=1
+                  elif [ "$got" != "deps=unset"$'\n'helpers$'\n'"$PWD" ]; then
+                    echo "FAIL: shell: [$got]"; failed=1
+                  else
+                    echo "ok: shell: skipped its setup, kept its helpers and cwd"
+                  fi
+                  status=0
+                  bash -e ${build} >/dev/null 2>$TMPDIR/err || status=$?
+                  if [ $status = 0 ]; then
+                    echo "FAIL: build: entered"; failed=1
+                  elif ! grep -qF "flazel: $PWD is not a Bazel workspace: it has none of MODULE.bazel, WORKSPACE, WORKSPACE.bazel." $TMPDIR/err; then
+                    echo "FAIL: build: refused without the message:"; cat $TMPDIR/err; failed=1
+                  elif [ -n "$(ls -A)" ] || [ -e $HOME/.cache/flazel ]; then
+                    echo "FAIL: build: wrote $(ls -A) $(ls -A $HOME/.cache 2>/dev/null)"; failed=1
+                  else
+                    echo "ok: build: refused"
+                  fi
+                  [ $failed = 0 ]
+                  touch $out
+                '';
+
+            # A build whose rc cannot be written stops before Bazel, also over
+            # a dangling .bazelrc.flazel left from before.
+            build-without-rc =
+              let
+                build = pkgs.writeText "build-phase" (mkToolCheck variants.default).buildPhase;
+              in
+              pkgs.runCommand "flazel-build-without-rc"
+                {
+                  src = ./.;
+                  nativeBuildInputs = [ variants.default.bazel ];
+                }
+                ''
+                  export HOME=$TMPDIR
+                  mkdir $TMPDIR/ro
+                  chmod 555 $TMPDIR/ro
+                  failed=0
+                  for existing in none /elsewhere/bazelrc; do
+                    rm -rf $TMPDIR/ws
+                    cp -r $src $TMPDIR/ws
+                    chmod -R u+w $TMPDIR/ws
+                    cd $TMPDIR/ws
+                    [ $existing = none ] || ln -s $existing .bazelrc.flazel
+                    status=0
+                    XDG_CACHE_HOME=$TMPDIR/ro bash -e ${build} >/dev/null 2>$TMPDIR/err || status=$?
+                    if [ $status = 0 ]; then
+                      echo "FAIL: link $existing: the build passed"; failed=1
+                    elif ! grep -qxF "flazel: no bazelrc at .bazelrc.flazel" $TMPDIR/err; then
+                      echo "FAIL: link $existing: exited $status without the message:"; cat $TMPDIR/err; failed=1
+                    else
+                      echo "ok: link $existing: stopped before Bazel"
+                    fi
+                    cd $TMPDIR
+                  done
+                  [ $failed = 0 ]
+                  touch $out
+                '';
             update-locks = mkUpdateLocksCheck {
               name = "flazel-update-locks";
               shells = lockShells;
@@ -1633,32 +1927,32 @@
                 expect_stderr "update-locks: cannot update locks/${firstShell}.lock and locks/${firstShell}.archives.json (the error above)"
               '';
             };
-            # A .nix-bazel-deps a variant cannot make stops either mode with 8.
-            update-locks-check-variants-deps-dir-file = mkUpdateLocksCheck {
-              name = "flazel-update-locks-check-variants-deps-dir-file";
+            # A state directory a variant cannot make stops either mode with 8.
+            update-locks-check-variants-state-dir-file = mkUpdateLocksCheck {
+              name = "flazel-update-locks-check-variants-state-dir-file";
               shells = lockShells;
               runner = "";
               args = "--check";
               standIn = "records";
-              prepare = "export DEPS_DIR_FILE=1";
+              prepare = "export STATE_DIR_FILE=1";
               expect = ''
                 expect_status 8
                 expect_reported ${quoted [ "cannot check locks/${firstShell}.lock (the error above)" ]}
                 expect_runs ${quoted [ checkRun ]}
-                expect_stderr "update-locks: cannot make $PWD/.nix-bazel-deps"
+                expect_stderr "update-locks: cannot make $state"
               '';
             };
-            update-locks-variants-deps-dir-file = mkUpdateLocksCheck {
-              name = "flazel-update-locks-variants-deps-dir-file";
+            update-locks-variants-state-dir-file = mkUpdateLocksCheck {
+              name = "flazel-update-locks-variants-state-dir-file";
               shells = lockShells;
               runner = "";
               args = "";
               standIn = "records";
-              prepare = "export DEPS_DIR_FILE=1";
+              prepare = "export STATE_DIR_FILE=1";
               expect = ''
                 expect_status 8
                 expect_runs ${quoted [ probeArgs ]}
-                expect_stderr "update-locks: cannot make $PWD/.nix-bazel-deps"
+                expect_stderr "update-locks: cannot make $state"
                 expect_stderr "update-locks: cannot update locks/${firstShell}.lock and locks/${firstShell}.archives.json (the error above)"
               '';
             };

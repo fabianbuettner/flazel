@@ -27,6 +27,7 @@
   moduleOverrides ? { },
   # See lib/core/derivation.nix.
   perl ? null,
+  bazelrcFragments ? [ ],
   cargoBazel ? null,
   # CC toolchains for linking (rust binaries need a linker; on NixOS it must
   # come from Nix). Keyed by name, same shape as cc.mkDevShell's toolchains.
@@ -39,7 +40,6 @@
 }:
 let
   coreDeriv = import ../core/derivation.nix;
-  inherit (import ../core/constants.nix) nixDepsDir;
 
   ccSelection = import ../cc/bazelrc.nix {
     inherit pkgs;
@@ -48,24 +48,21 @@ let
     hostToolchain = hostCcToolchain;
   };
 
-  rustDepsSetup = ''
-    mkdir -p ${nixDepsDir}/toolchains/${cfg.toolchainName}
-    ln -sfn ${cfg.bazelNixDeps}/toolchains/${cfg.toolchainName}/rust ${nixDepsDir}/toolchains/${cfg.toolchainName}/rust
-
-    # Symlink each CC toolchain (provides the linker) alongside the rust one.
-    ${pkgs.lib.concatStringsSep "\n" (
-      pkgs.lib.mapAttrsToList (name: ccCfg: ''
-        mkdir -p ${nixDepsDir}/toolchains/${name}
-        ln -sfn ${ccCfg.bazelNixDeps}/toolchains/${name}/cc ${nixDepsDir}/toolchains/${name}/cc
-        ln -sfn ${ccCfg.bazelNixDeps}/toolchains/${name}/deps ${nixDepsDir}/toolchains/${name}/deps
-      '') ccToolchains
-    )}
-    ${ccSelection.setup}
-
-    ${pkgs.lib.optionalString (cargoBazel != null) ''
-      export CARGO_BAZEL_GENERATOR_URL="file://${cargoBazel}/bin/cargo-bazel"
-    ''}
+  rustDepsSetup = pkgs.lib.optionalString (cargoBazel != null) ''
+    export CARGO_BAZEL_GENERATOR_URL="file://${cargoBazel}/bin/cargo-bazel"
   '';
+
+  # The rust toolchain, and each CC toolchain (the linker) beside it.
+  depsEntries =
+    ccSelection.depsEntries
+    // {
+      "toolchains/${cfg.toolchainName}/rust" = "${cfg.bazelNixDeps}/toolchains/${cfg.toolchainName}/rust";
+      libs = pkgs.emptyDirectory;
+    }
+    // pkgs.lib.concatMapAttrs (name: ccCfg: {
+      "toolchains/${name}/cc" = "${ccCfg.bazelNixDeps}/toolchains/${name}/cc";
+      "toolchains/${name}/deps" = "${ccCfg.bazelNixDeps}/toolchains/${name}/deps";
+    }) ccToolchains;
 in
 coreDeriv.mkFlazelDerivation {
   inherit
@@ -79,6 +76,8 @@ coreDeriv.mkFlazelDerivation {
     bazelCommand
     installPhase
     perl
+    bazelrcFragments
+    depsEntries
     ;
 
   toolchainLines =

@@ -25,13 +25,13 @@
   lockfileMode ? null,
   # See lib/core/derivation.nix.
   perl ? null,
+  bazelrcFragments ? [ ],
   cargoBazel ? null,
   extraPackages ? [ ],
   shellHook ? "",
 }:
 let
   coreDevShell = import ../core/dev-shell.nix;
-  inherit (import ../core/constants.nix) nixDepsDir;
 
   toolchainList = pkgs.lib.attrValues toolchains;
   toolchainNames = pkgs.lib.attrNames toolchains;
@@ -45,11 +45,8 @@ let
     hostToolchain = hostCcToolchain;
   };
 
-  # Merged in a derivation for the reason the cc module gives: the tree is a pure
-  # function of the two toolchain sets, so it is built once and linked, not assembled
-  # per entry. A toolchain directory here is nested rather than flat -- rust/, cc/ and
-  # deps/ side by side, contributed by two different attribute sets -- which the
-  # derivation expresses directly and a merge in the hook could not.
+  # A pure function of the two toolchain sets. A toolchain directory here is
+  # nested: rust/, cc/ and deps/ side by side, from two attribute sets.
   mergedToolchains = pkgs.runCommand "flazel-rust-toolchains" { } ''
     mkdir -p $out
     ${pkgs.lib.concatStringsSep "\n" (
@@ -67,17 +64,8 @@ let
     )}
   '';
 
-  rustDepsSetup = ''
-    flazel_link ${mergedToolchains} ${nixDepsDir}/toolchains
-    ${ccSelection.setup}
-
-    # No rust toolchain contributes libs, but the directory is part of the layout a
-    # consumer's bazelrc names, so it exists rather than being conditionally absent.
-    mkdir -p ${nixDepsDir}/libs
-
-    ${pkgs.lib.optionalString (cargoBazel != null) ''
-      export CARGO_BAZEL_GENERATOR_URL="file://${cargoBazel}/bin/cargo-bazel"
-    ''}
+  rustDepsSetup = pkgs.lib.optionalString (cargoBazel != null) ''
+    export CARGO_BAZEL_GENERATOR_URL="file://${cargoBazel}/bin/cargo-bazel"
   '';
 
   # Register every CC toolchain (the linker) and every Rust target toolchain.
@@ -111,9 +99,15 @@ coreDevShell {
     moduleOverrides
     lockfileMode
     perl
+    bazelrcFragments
     ;
 
   toolchainLines = rustToolchainLines;
+  # No rust toolchain contributes libs; the directory exists all the same.
+  depsEntries = ccSelection.depsEntries // {
+    toolchains = mergedToolchains;
+    libs = pkgs.emptyDirectory;
+  };
   extraDepsSetup = rustDepsSetup;
 
   packages = [

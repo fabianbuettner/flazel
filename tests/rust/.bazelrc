@@ -1,5 +1,5 @@
-# Nix-generated toolchain config (created by nix develop)
-try-import .nix-bazel-deps/.bazelrc.nix
+# flazel-generated toolchain config (linked by nix develop / nix build)
+try-import %workspace%/.bazelrc.flazel
 
 # Hermeticity
 build --incompatible_strict_action_env

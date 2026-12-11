@@ -85,6 +85,70 @@ bazel build //...  # incremental, cached
 bazel test //...
 ```
 
+The workspace's `.bazelrc` imports the configuration the dev shell and the
+build generate, and `.gitignore` lists the link to it:
+
+```bazelrc
+# .bazelrc
+try-import %workspace%/.bazelrc.flazel
+```
+
+```gitignore
+# .gitignore
+/.bazelrc.flazel
+```
+
+See [What flazel writes](#what-flazel-writes).
+
+## What flazel writes
+
+Entering the dev shell, from the workspace root or any directory below it,
+writes one file in the workspace: `.bazelrc.flazel` at its root, a link to
+the generated bazelrc in
+`${XDG_CACHE_HOME:-~/.cache}/flazel/workspaces/<name>-<hash>/`, a directory
+of its own per workspace path, so each worktree gets its own. That directory
+is flazel's; keep nothing of your own in it. `mkDerivation` does the same
+in its sandbox. Outside any Bazel workspace (no `MODULE.bazel`, `WORKSPACE`
+or `WORKSPACE.bazel` at or above the current directory) the dev shell skips
+this with a notice, and `mkDerivation` fails.
+
+The bazelrc names the toolchains, libraries and perl the shell or build
+provides with `--repo_env=FLAZEL_DEPS_DIR=<store path>`, the deps tree, which
+flazel's repository rules read and nothing else does: the dev shell does not
+export it. It is a store path: read it, never write it. Without the import
+Bazel misses the generated lines, so a `bazel_dep(name = "flazel")` with no
+version fails with "bad bazel_dep on module 'flazel' with no version", and
+with a path override a repository rule fails with "FLAZEL_DEPS_DIR is not
+set". If the bazelrc cannot be written (an unwritable cache directory), the
+setup says so and leaves `.bazelrc.flazel` as it was. The import has to be
+`%workspace%`-relative: Bazel resolves a relative `try-import` against the
+directory it runs in.
+
+Your own bazelrc lines that only Nix knows, such as a store path, go in
+`bazelrcFragments`, a list of files the generated bazelrc imports after its
+own lines, on every dev shell and `mkDerivation`:
+
+```nix
+bazelrcFragments = [ (pkgs.writeText "vulkan.bazelrc" "build --action_env=VK_ICD_FILENAMES=...\n") ];
+```
+
+### Migrating from `.nix-bazel-deps`
+
+Older flazel versions wrote a `.nix-bazel-deps` directory into the workspace.
+To move on:
+
+- In `.bazelrc`, replace `try-import %workspace%/.nix-bazel-deps/.bazelrc.nix`
+  with `try-import %workspace%/.bazelrc.flazel`.
+- In `.gitignore`, replace `.nix-bazel-deps` with `/.bazelrc.flazel`; drop any
+  `.nix-bazel-deps` line from `.bazelignore`.
+- Regenerate `MODULE.bazel.lock` (and `locks/`): the repository specs name
+  paths in the deps tree now.
+- Enter the dev shell once. It removes what flazel wrote into
+  `.nix-bazel-deps`, following no link, and the directory with it if nothing
+  else is left. Anything else there is yours, and the setup names it on every
+  entry until you move or delete it. A `.nix-bazel-deps` that is itself a link
+  is left alone, with a notice.
+
 ## Nixpkgs libraries in Bazel
 
 Each entry of `nixpkgsLibs` becomes a Bazel repository once `MODULE.bazel` declares it:
@@ -370,7 +434,7 @@ the exec `$(PERL)` and host-targeted targets with a nixpkgs perl instead:
 perl = pkgs.perl;
 ```
 
-flazel then registers `@nix_perl//:all` in `.bazelrc.nix`, ahead of
+flazel then registers `@nix_perl//:all` in the generated bazelrc, ahead of
 `rules_perl`'s own toolchains, for the host as target and as exec platform.
 flazel has no dependency on `rules_perl`, so `MODULE.bazel` declares it and
 the repo:
@@ -404,8 +468,8 @@ devShells.default = flazel.lib.cc.mkDevShell {
   on every version (`external_include_paths`). Bazel 9's `cc_library` passes
   `includes` with `-I`, earlier versions with `-isystem`.
 - The repository cache lives outside the workspace, in
-  `${XDG_CACHE_HOME:-~/.cache}/flazel/repo-cache`, and `.bazelrc.nix` points
-  Bazel at it. Bazel 9 refuses a cache inside the workspace, so remove any
+  `${XDG_CACHE_HOME:-~/.cache}/flazel/repo-cache`, and the generated bazelrc
+  points Bazel at it. Bazel 9 refuses a cache inside the workspace, so remove any
   `--repository_cache` line from your own `.bazelrc`.
 - `MODULE.bazel.lock` is specific to the Bazel version that wrote it. A project
   that checks several versions keeps one lockfile per extra version under
@@ -482,7 +546,8 @@ in both modes, runs there too, in a private mount and pid namespace
 Nix evaluates its dev shell outside, against the project as it is. Inside,
 its lock is mounted over `MODULE.bazel.lock`, and its manifest is written to
 `locks/<version>.archives.json` directly (`flazel-lock-archives --output`).
-tmpfs mounts hold the `.nix-bazel-deps` its dev shell writes, the default
+tmpfs mounts hold the state directory its dev shell writes its bazelrc in
+(the one `.bazelrc.flazel` names, the same for every version), the default
 Bazel's output base and the directory of its install base (as `bazel info`
 reports them, so also ones a `.bazelrc` sets) and its `TMPDIR`, which holds
 the dev shell setup Nix evaluated, so the version's output base, install
@@ -493,7 +558,7 @@ another already has. If the version's Bazel reports other bases, the app
 exits 5 before that Bazel runs a command (`bazel info` itself may already
 have created them), and so it does if a mount would hide the project
 (symlinks resolved); the default Bazel or a version's that cannot answer
-`bazel info`, or a `.nix-bazel-deps` the app cannot make, stops it with 8.
+`bazel info`, or a state directory the app cannot make, stops it with 8.
 If the namespace cannot be made (no user namespaces, a mount in it that
 fails, or darwin), it exits 6. Outside, Nix evaluations and the default dev
 shell keep seeing the project's own files; untracked files and overrides
@@ -717,7 +782,7 @@ flazel.lib.cc.mkDevShell {
 toolchain if it can build for the build machine. The Rust builders take the same
 choices as `defaultCcToolchain` and `hostCcToolchain`.
 
-flazel never uses a compiler from `PATH`: `.bazelrc.nix` sets
+flazel never uses a compiler from `PATH`: the generated bazelrc sets
 `BAZEL_DO_NOT_DETECT_CPP_TOOLCHAIN=1`, also in a shell or build that provides no
 CC toolchain. A build no flazel toolchain matches therefore fails in toolchain
 resolution, naming the platform (the wording depends on the Bazel version),
@@ -727,11 +792,10 @@ Every library variant comes from its toolchain's own `nixpkgsLibs`. Building
 for a toolchain that does not provide a library fails, naming both, rather
 than linking another toolchain's variant.
 
-The choices are recorded in `.nix-bazel-deps/cc_toolchains.json`, which the
-repository rules read. A `.nix-bazel-deps` written by an older flazel has no
-such file, and every C++ build then fails until you re-enter the dev shell. The
-host toolchain must be declared with `nix_cc.toolchain`, or builds that use it
-fail with a message naming the missing declaration.
+The choices are recorded in `cc_toolchains.json` in the deps tree, which the
+repository rules read. The host toolchain must be declared with
+`nix_cc.toolchain`, or builds that use it fail with a message naming the
+missing declaration.
 
 The `cc_toolchain` value is a choice of compiler, not something a machine has.
 Each toolchain therefore registers a test toolchain that runs its platform's
@@ -779,7 +843,6 @@ did not select anything. After upgrading:
   `-Werror` or `layering_check` will now actually run clang, and may report
   what it never saw.
 - Platforms from other rule sets need the constraint, as above.
-- Re-enter the dev shell once, to write `.nix-bazel-deps/cc_toolchains.json`.
 - Shells with several toolchains, none named `default`, must pass
   `defaultToolchain`; shells whose default cannot build for the build machine
   and that provide several that can must pass `hostToolchain`.
@@ -1022,7 +1085,7 @@ module a flake builds goes through
 
 A Bazel module that a flake provides, such as a rule set packaged with its
 tools, is passed by store path. `mkDevShell` and `mkDerivation` turn each entry
-into an `--override_module` line of `.bazelrc.nix`, and the store path becomes
+into an `--override_module` line of the generated bazelrc, and the store path becomes
 an input of the build:
 
 ```nix

@@ -1,7 +1,7 @@
 """Module extension for Nix-provided Rust toolchains.
 
-This extension creates Rust toolchain repositories from .nix-bazel-deps/,
-which is set up by `nix develop` or during `nix build`. The Nix store
+This extension creates Rust toolchain repositories from the deps tree of a
+flazel dev shell or build. The Nix store
 provides rustc, cargo, clippy, rustfmt, and rust-std. Pre-built binaries
 from rules_rust do not run on NixOS.
 
@@ -20,7 +20,7 @@ extension. Without it, analysis fails with "No repository visible as
 '@rules_rust'".
 """
 
-load(":nix_common.bzl", "GENERATED_BUILD", "NIX_DEPS_DIR", "dir_exists", "init_extension", "repo_source", "resolve_path", "symlink_if_exists")
+load(":nix_common.bzl", "GENERATED_BUILD", "dir_exists", "repo_source", "resolve_path", "symlink_if_exists")
 
 def _write_rust_stub(repository_ctx, name):
     """Writes a stub repo for an absent Rust toolchain (a bare, empty package)."""
@@ -66,18 +66,15 @@ def _nix_rust_extension_impl(module_ctx):
     probing here. Each repo rule decides real-vs-stub at fetch time, keeping
     MODULE.bazel.lock portable across environments.
     """
-    init_extension(module_ctx)
-
     requested_toolchains = []
     for mod in module_ctx.modules:
         for tag in mod.tags.toolchain:
             requested_toolchains.append(tag.name)
 
-    toolchains_dir_rel = NIX_DEPS_DIR + "/toolchains"
     for name in requested_toolchains:
         _nix_rust_repo(
             name = "local_config_rust_" + name,
-            path = toolchains_dir_rel + "/" + name + "/rust",
+            path = "toolchains/" + name + "/rust",
             toolchain_name = name,
         )
 
@@ -137,8 +134,8 @@ nix_rust_host_tools = repository_rule(
     implementation = _nix_rust_host_tools_impl,
     attrs = {
         "path": attr.string(
-            default = NIX_DEPS_DIR + "/toolchains/default/rust",
-            doc = "Path (relative to workspace root) to the Nix rust toolchain dir.",
+            default = "toolchains/default/rust",
+            doc = "Path (relative to the deps tree) to the Nix rust toolchain dir.",
         ),
     },
     local = True,

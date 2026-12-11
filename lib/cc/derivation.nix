@@ -28,12 +28,12 @@
   moduleOverrides ? { },
   # See lib/core/derivation.nix.
   perl ? null,
+  bazelrcFragments ? [ ],
   extraNativeBuildInputs ? [ ],
   extraBuildInputs ? [ ],
 }:
 let
   coreDeriv = import ../core/derivation.nix;
-  inherit (import ../core/constants.nix) nixDepsDir;
 
   # A build's one toolchain is the default target, and the host if native.
   ccSelection = import ./bazelrc.nix {
@@ -42,20 +42,6 @@ let
     defaultToolchain = null;
     hostToolchain = null;
   };
-
-  # CC-specific setup: symlink toolchain and libs
-  # Uses new directory structure: toolchains/<name>/cc, toolchains/<name>/deps
-  ccDepsSetup = ''
-    mkdir -p ${nixDepsDir}/toolchains
-    # flazel_link, not `ln -s`: the core setup no longer wipes the deps directory, so
-    # a bare `ln -s` would fail on the second entry with the link already there. It
-    # also must not unlink first -- ${nixDepsDir}/libs is where a consumer's build
-    # resolves its headers, and removing it mid-build is the failure the core comment
-    # describes. See mkFlazelDepsSetup for the helper and the reasoning.
-    flazel_link ${cfg.bazelNixDeps}/toolchains/${cfg.toolchainName} ${nixDepsDir}/toolchains/${cfg.toolchainName}
-    flazel_link ${cfg.bazelNixDeps}/libs ${nixDepsDir}/libs
-    ${ccSelection.setup}
-  '';
 in
 coreDeriv.mkFlazelDerivation {
   inherit
@@ -69,10 +55,14 @@ coreDeriv.mkFlazelDerivation {
     bazelCommand
     installPhase
     perl
+    bazelrcFragments
     ;
 
   toolchainLines = ccSelection.lines;
-  extraDepsSetup = ccDepsSetup;
+  depsEntries = ccSelection.depsEntries // {
+    "toolchains/${cfg.toolchainName}" = "${cfg.bazelNixDeps}/toolchains/${cfg.toolchainName}";
+    libs = "${cfg.bazelNixDeps}/libs";
+  };
 
   nativeBuildInputs = [
     cfg.gcc

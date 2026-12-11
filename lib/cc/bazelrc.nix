@@ -12,7 +12,7 @@
 }:
 let
   inherit (pkgs) lib;
-  inherit (import ../core/constants.nix) nixDepsDir ccToolchainsFile;
+  inherit (import ../core/constants.nix) ccToolchainsFile;
   names = lib.attrNames toolchains;
   list = lib.concatStringsSep ", " names;
 
@@ -50,15 +50,17 @@ let
     else
       throw "flazel: the default CC toolchain \"${default}\" cannot build for the build machine and several others can (${lib.concatStringsSep ", " hosted}); pass hostToolchain = \"<name>\" to choose the one exec tools are built with";
 
-  marker = pkgs.writeText "flazel-cc-toolchains.json" (
+in
+{
+  inherit default host;
+
+  # The deps tree entry the repository rules read the decisions from.
+  depsEntries.${ccToolchainsFile} = pkgs.writeText "flazel-cc-toolchains.json" (
     builtins.toJSON {
       inherit host;
       provided = names;
     }
   );
-in
-{
-  inherit default host;
 
   lines =
     # Never fall back to rules_cc's autodetected PATH compiler.
@@ -68,7 +70,4 @@ in
       build --extra_toolchains=@local_config_cc_${name}//test:all
     '') names
     + lib.optionalString (default != null) "build --platforms=@local_config_cc_${default}//:platform\n";
-
-  # Runs after the core setup, which defines flazel_put.
-  setup = "flazel_put ${marker} ${nixDepsDir}/${ccToolchainsFile}\n";
 }

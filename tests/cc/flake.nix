@@ -377,6 +377,10 @@
                 echo "FAIL: $*" >&2
                 failed=1
               }
+              # The deps tree the generated bazelrc names.
+              deps_tree() {
+                sed -n 's/^common --repo_env=FLAZEL_DEPS_DIR=//p' "$(readlink .bazelrc.flazel)"
+              }
               # Compile tools of the CppCompile actions aquery lists; $1: exec or target.
               compilers() {
                 local want=$1
@@ -715,7 +719,8 @@
           '';
         };
 
-        # Flipping the host toolchain within one server re-runs the repo rules.
+        # Switching to another deps tree within one server, one whose recorded
+        # host toolchain is flipped, re-runs the repo rules.
         mkMarkerFlip =
           variant:
           mkShellCheck {
@@ -726,9 +731,15 @@
               kind() { bazel query --output=label_kind "@local_config_cc_$1//constraint:cc_toolchain" | cut -d' ' -f1; }
               pid=$(bazel info server_pid)
               before="$(kind default) $(kind clang)"
-              jq '.host = "clang"' .nix-bazel-deps/cc_toolchains.json > $TMPDIR/flipped
-              rm .nix-bazel-deps/cc_toolchains.json
-              cp $TMPDIR/flipped .nix-bazel-deps/cc_toolchains.json
+              tree=$(deps_tree)
+              [ -d "$tree" ] || fail "the rc names no deps tree: $tree"
+              cp -r "$tree" $TMPDIR/flipped-tree
+              chmod u+w $TMPDIR/flipped-tree
+              rm $TMPDIR/flipped-tree/cc_toolchains.json
+              jq '.host = "clang"' "$tree/cc_toolchains.json" > $TMPDIR/flipped-tree/cc_toolchains.json
+              rc=$(readlink .bazelrc.flazel)
+              sed "s|^common --repo_env=FLAZEL_DEPS_DIR=.*|common --repo_env=FLAZEL_DEPS_DIR=$TMPDIR/flipped-tree|" "$rc" > "$rc.new"
+              mv "$rc.new" "$rc"
               after="$(kind default) $(kind clang)"
               echo "default, clang: $before -> $after"
               [ "$(bazel info server_pid)" = "$pid" ] || fail "the server restarted"
@@ -736,6 +747,29 @@
               [ "$after" = "constraint_value alias" ] || fail "after the flip: $after"
             '';
           };
+
+        # In the dev shell, a workspace whose .bazelrc lacks the import gets no
+        # deps tree from the environment: the repository rule names the cause.
+        noImport = mkShellCheck {
+          name = "no-import";
+          variant = variants.default;
+          shell.toolchains.default = gccCfg;
+          script = ''
+            [ -d "$(deps_tree)" ] || fail "the rc names no deps tree"
+            # The sandbox holds no ../.. for the local_path_override.
+            static=$(sed -n 's/^import //p' "$(readlink .bazelrc.flazel)" | head -1)
+            flazel=$(sed -n 's/^common --override_module=flazel=//p' "$static")
+            [ -d "$flazel" ] || fail "the rc names no flazel source"
+            sed -i '/^try-import %workspace%\/\.bazelrc\.flazel$/d' .bazelrc
+            if grep -q bazelrc.flazel .bazelrc; then fail "the import is still in .bazelrc"; fi
+            if bazel query --repository_cache="$HOME/.cache/flazel/repo-cache" --override_module=flazel="$flazel" \
+              @local_config_cc_default//:all >/dev/null 2>$TMPDIR/err; then
+              fail "the repository rule ran without the import"
+            fi
+            grep -m1 -F "FLAZEL_DEPS_DIR is not set" $TMPDIR/err \
+              || { tail $TMPDIR/err; fail "no 'FLAZEL_DEPS_DIR is not set' error"; }
+          '';
+        };
 
         # PATH's tools come from the host, not the first toolchain by name.
         pathTools =
@@ -2910,7 +2944,7 @@
             script = ''
               parse=(--features=parse_headers --process_headers_in_dependencies)
               argv() { bazel aquery "$@" --output=jsonproto | jq -r '(.actions // [])[].arguments | join(" ")' | sort; }
-              echo "compiler: $(.nix-bazel-deps/toolchains/default/cc/bin/gcc --version | head -1)"
+              echo "compiler: $("$(deps_tree)"/toolchains/default/cc/bin/gcc --version | head -1)"
               bazel query --output=build @local_config_cc_default//:local_config_cc_toolchain \
                 | grep -q 'supports_header_parsing = False' || fail "the GCC 14 toolchain declares header parsing"
               targets='mnemonic("CppCompile", //clang_check/...)'
@@ -3203,6 +3237,7 @@
             runTest = false;
           };
           marker-flip = mkMarkerFlip variants.default;
+          no-import = noImport;
           no-toolchain = noToolchain;
           path-tools = pathTools;
           ambiguous-default = ambiguousDefault;

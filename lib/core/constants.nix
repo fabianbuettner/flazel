@@ -15,17 +15,23 @@ let
       builtins.head m;
 in
 {
-  # Directory (relative to the workspace root) where flazel materializes Bazel's
-  # Nix-provided toolchains, libs, caches, and generated .bazelrc.nix.
-  nixDepsDir = extract "nix_common.bzl" "NIX_DEPS_DIR";
+  # The --repo_env variable naming the deps tree, the store path holding the
+  # toolchains, libs and perl a shell or build provides.
+  depsDirEnv = extract "nix_common.bzl" "DEPS_DIR_ENV";
 
-  # Name of the BUILD file of each repo generated in nixDepsDir.
+  # The link at the workspace root to the generated bazelrc.
+  rcLink = extract "nix_common.bzl" "RC_LINK";
+
+  # The in-workspace directory of older flazel versions.
+  oldDepsDir = extract "nix_common.bzl" "OLD_DEPS_DIR";
+
+  # Name of the BUILD file of each repo generated in the deps tree.
   generatedBuild = extract "nix_common.bzl" "GENERATED_BUILD";
 
-  # File in nixDepsDir recording the CC toolchain decisions (lib/cc/bazelrc.nix).
+  # File in the deps tree recording the CC toolchain decisions (lib/cc/bazelrc.nix).
   ccToolchainsFile = extract "nix_cc.bzl" "CC_TOOLCHAINS_FILE";
 
-  # The Nix perl's link in nixDepsDir, and the repo of its toolchains.
+  # The Nix perl's link in the deps tree, and the repo of its toolchains.
   perlDir = extract "nix_perl.bzl" "PERL_DIR";
   perlRepo = extract "nix_perl.bzl" "PERL_REPO";
 }

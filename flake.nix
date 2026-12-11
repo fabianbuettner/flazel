@@ -74,6 +74,8 @@
         # Generic derivation builders (auto-inject the flazel module override)
         mkFlazelDerivation = withFlazelModule coreDeriv.mkFlazelDerivation;
         mkFlazelDepsSetup = withFlazelModule coreDeriv.mkFlazelDepsSetup;
+        # The deps tree mkFlazelDepsSetup takes
+        inherit (coreDeriv) mkDepsTree;
 
         # Generic dev shell (auto-inject the flazel module override)
         mkFlazelDevShell = withFlazelModule (import ./lib/core/dev-shell.nix);
@@ -256,12 +258,12 @@
               } == bazel;
             pkgs.runCommand "flazel-bazel-with-usr-bin-env-darwin-test" { } "touch $out";
 
-          # Every dev shell and derivation passes `perl` to the deps setup,
-          # which links it or removes a stale link.
+          # Every dev shell and derivation puts `perl` in its deps tree, and
+          # nothing there without it.
           perl-opt-in =
             let
               inherit (pkgs) lib;
-              inherit (import ./lib/core/constants.nix) nixDepsDir perlDir;
+              inherit (import ./lib/core/constants.nix) perlDir;
               rustPkgs = import nixpkgs {
                 inherit system;
                 overlays = [ rust-overlay.overlays.default ];
@@ -280,17 +282,17 @@
                 bazelCommand = "build //...";
                 installPhase = "";
               };
-              # Each entry point's setup script, given perl.
+              # Each entry point's deps tree, given perl.
               setups = {
-                "core.mkFlazelDevShell" = perl: (coreLib.mkFlazelDevShell { inherit pkgs caches perl; }).shellHook;
+                "core.mkFlazelDevShell" = perl: (coreLib.mkFlazelDevShell { inherit pkgs caches perl; }).depsTree;
                 "core.mkFlazelDerivation" =
-                  perl: (coreLib.mkFlazelDerivation (build // { inherit pkgs perl; })).buildPhase;
+                  perl: (coreLib.mkFlazelDerivation (build // { inherit pkgs perl; })).depsTree;
                 "cc.mkDevShell" =
                   perl:
                   (ccLib.mkDevShell {
                     inherit pkgs caches perl;
                     toolchains.default = ccCfg;
-                  }).shellHook;
+                  }).depsTree;
                 "cc.mkDerivation" =
                   perl:
                   (ccLib.mkDerivation (
@@ -299,14 +301,14 @@
                       inherit pkgs perl;
                       cfg = ccCfg;
                     }
-                  )).buildPhase;
+                  )).depsTree;
                 "rust.mkDevShell" =
                   perl:
                   (rustLib.mkDevShell {
                     inherit caches perl;
                     pkgs = rustPkgs;
                     toolchains.default = rustCfg;
-                  }).shellHook;
+                  }).depsTree;
                 "rust.mkDerivation" =
                   perl:
                   (rustLib.mkDerivation (
@@ -316,15 +318,9 @@
                       pkgs = rustPkgs;
                       cfg = rustCfg;
                     }
-                  )).buildPhase;
+                  )).depsTree;
               };
-              has =
-                needle: text:
-                lib.hasInfix (builtins.unsafeDiscardStringContext needle) (
-                  builtins.unsafeDiscardStringContext text
-                );
-              link = "flazel_link ${pkgs.perl} ${nixDepsDir}/${perlDir}";
-              unlink = "rm -f ${nixDepsDir}/${perlDir}";
+              perlOf = tree: toString (tree.entries.${perlDir} or "");
               # Every exported dev shell or derivation builder has a setup above.
               builders = lib.concatLists (
                 lib.mapAttrsToList
@@ -346,8 +342,10 @@
                 ++ lib.concatLists (
                   lib.mapAttrsToList (
                     name: setup:
-                    lib.optional (!has link (setup pkgs.perl)) "${name}: perl = pkgs.perl lacks `${link}`"
-                    ++ lib.optional (!has unlink (setup null)) "${name}: perl = null lacks `${unlink}`"
+                    lib.optional (
+                      perlOf (setup pkgs.perl) != toString pkgs.perl
+                    ) "${name}: perl = pkgs.perl is not the tree's ${perlDir}"
+                    ++ lib.optional (perlOf (setup null) != "") "${name}: perl = null has a ${perlDir} in the tree"
                   ) setups
                 );
             in

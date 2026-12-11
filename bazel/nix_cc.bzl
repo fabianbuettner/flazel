@@ -1,8 +1,8 @@
 """Module extension for Nix-provided CC toolchains and libraries.
 
 This extension creates CC toolchain repositories and library aliases from
-.nix-bazel-deps/. Libraries automatically select the variant of the toolchain
-the target platform selects.
+the deps tree of a flazel dev shell or build. Libraries automatically select
+the variant of the toolchain the target platform selects.
 
 Usage in MODULE.bazel:
     nix_cc = use_extension("@flazel//bazel:nix_cc.bzl", "nix_cc")
@@ -30,7 +30,7 @@ Libraries are accessed as @libjpeg//:libjpeg - the variant of the toolchain
 --platforms selects is chosen automatically.
 """
 
-load(":nix_common.bzl", "GENERATED_BUILD", "NIX_DEPS_DIR", "host_constraints", "init_extension", "path_exists", "repo_source", "resolve_path", "symlink_if_exists")
+load(":nix_common.bzl", "GENERATED_BUILD", "host_constraints", "path_exists", "repo_source", "resolve_path", "symlink_if_exists")
 
 # Keep in sync with lib/core/platform.nix
 _CPU_CONSTRAINTS = {
@@ -69,9 +69,9 @@ def _toolchain_selection(repository_ctx):
     for the build machine. Read at fetch time, like real-vs-stub, so repo specs
     and the lockfile do not depend on it.
     """
-    marker = resolve_path(repository_ctx, NIX_DEPS_DIR + "/" + CC_TOOLCHAINS_FILE)
+    marker = resolve_path(repository_ctx, CC_TOOLCHAINS_FILE)
     if not path_exists(repository_ctx, marker):
-        fail("No CC toolchain selection at {}. Enter a flazel dev shell (nix develop) or build with flazel's mkDerivation; a {} set up by an older flazel lacks it.".format(marker, NIX_DEPS_DIR))
+        fail("No CC toolchain selection at {}. Use flazel's cc or rust dev shell or mkDerivation.".format(marker))
     selection = json.decode(repository_ctx.read(marker))
     host = selection["host"]
     if host and host not in repository_ctx.attr.toolchains:
@@ -552,7 +552,6 @@ def _nix_cc_extension_impl(module_ctx):
     MODULE.bazel.lock portable across environments that set up different
     toolchain subsets.
     """
-    init_extension(module_ctx)
 
     # Collect requested toolchains and packages from tags
     requested_toolchains = []
@@ -569,29 +568,27 @@ def _nix_cc_extension_impl(module_ctx):
             if tag.pkgconfig:
                 package_pkgconfig[tag.name] = tag.pkgconfig
 
-    # Create repos for each requested toolchain. Relative paths only (lockfile
-    # portability); the repo rule resolves and stubs at fetch time.
-    toolchains_dir_rel = NIX_DEPS_DIR + "/toolchains"
+    # Create repos for each requested toolchain. Paths relative to the deps tree
+    # only (lockfile portability); the repo rule resolves and stubs at fetch time.
     for name in requested_toolchains:
         _nix_cc_repo(
             name = "local_config_cc_" + name,
-            path = toolchains_dir_rel + "/" + name + "/cc",
+            path = "toolchains/" + name + "/cc",
             toolchain_name = name,
             toolchains = requested_toolchains,
         )
         _nix_cc_deps_repo(
             name = "local_config_cc_" + name + "_deps",
-            path = toolchains_dir_rel + "/" + name + "/deps",
+            path = "toolchains/" + name + "/deps",
         )
 
     # Create repos for each requested package
-    libs_dir_rel = NIX_DEPS_DIR + "/libs"
     for lib_name in requested_packages:
         # One library repo per toolchain, each that toolchain's own variant.
         for tc in requested_toolchains:
             _nix_lib_repo(
                 name = lib_name + "_" + tc,
-                path = libs_dir_rel + "/" + lib_name + "_" + tc,
+                path = "libs/" + lib_name + "_" + tc,
                 lib_name = lib_name,
                 libs = package_libs.get(lib_name, []),
                 pkgconfig = package_pkgconfig.get(lib_name, []),

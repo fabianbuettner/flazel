@@ -15,11 +15,25 @@
 #   };
 #
 let
-  inherit (import ./constants.nix) nixDepsDir perlDir perlRepo;
+  inherit (import ./constants.nix)
+    depsDirEnv
+    rcLink
+    oldDepsDir
+    perlDir
+    perlRepo
+    ;
   bazelWithUsrBinEnv = import ./bazel-with-usr-bin-env.nix;
 in
 rec {
-  # Generate .bazelrc.nix lines for module overrides
+  # Files that make a directory a Bazel workspace root, for the dev shell's
+  # search and the build's refusal.
+  workspaceMarkers = [
+    "MODULE.bazel"
+    "WORKSPACE"
+    "WORKSPACE.bazel"
+  ];
+
+  # The generated bazelrc's --override_module lines
   mkBazelrcFooter =
     {
       moduleOverrides ? { },
@@ -33,7 +47,7 @@ rec {
       )
     );
 
-  # Generate complete .bazelrc.nix content from toolchain registration lines + footer
+  # The static part of the generated bazelrc: toolchain registration lines + footer
   mkBazelrcContent =
     {
       toolchainLines,
@@ -45,28 +59,109 @@ rec {
     + toolchainLines
     + (mkBazelrcFooter { inherit moduleOverrides; });
 
-  # Generate shell script to set up .nix-bazel-deps directory (core setup).
-  # Writes the framework .bazelrc.nix (module overrides, the flazel one included, plus
-  # whatever toolchain registration lines the language module supplies). Language
-  # modules add only their symlinks and marker via extraSetup; a bare-core build
-  # still gets the flazel override because toolchainLines defaults to empty.
-  mkFlazelDepsSetup =
+  # The deps tree: one immutable store path holding what a shell or build gives
+  # the repository rules, each entry a link at its path relative to the tree.
+  # depsEntries maps that path to a store path; the perl joins them if not null.
+  mkDepsTree =
+    {
+      pkgs,
+      depsEntries,
+      perl,
+    }:
+    let
+      inherit (pkgs) lib;
+      entries = lib.filterAttrs (_: target: target != null) (
+        depsEntries
+        // {
+          ${perlDir} = perl;
+        }
+      );
+    in
+    pkgs.runCommand "flazel-deps" { passthru = { inherit entries; }; } ''
+      mkdir -p $out
+      ${lib.concatStrings (
+        lib.mapAttrsToList (rel: target: ''
+          mkdir -p "$out/$(dirname ${lib.escapeShellArg rel})"
+          ln -s ${target} "$out/"${lib.escapeShellArg rel}
+        '') entries
+      )}
+    '';
+
+  # flazel_state_dir ROOT prints the per-workspace directory holding the
+  # generated bazelrc. It is keyed by ROOT's real path, so a worktree gets its
+  # own. update-locks uses it too, to find a version's state.
+  mkStateDirFunction = pkgs: ''
+    flazel_state_dir() {
+        _fz_real=$(cd "$1" && pwd -P) || return
+        printf '%s/flazel/workspaces/%s-%s\n' "''${XDG_CACHE_HOME:-$HOME/.cache}" \
+            "$(${pkgs.coreutils}/bin/basename "$_fz_real")" \
+            "$(printf %s "$_fz_real" | ${pkgs.coreutils}/bin/sha256sum | ${pkgs.coreutils}/bin/cut -c1-16)"
+    }
+  '';
+
+  # The setup's shell functions. They write nothing, so the dev shell defines
+  # them outside a workspace too. They are part of the dev shell's contract: a
+  # language module's extraSetup and the consumer's own shellHook may call them.
+  mkSetupHelpers = pkgs: ''
+    # Replace $2 with the file $1, only if it differs, by rename (atomic within a
+    # filesystem) so a reader sees the old file whole or the new one whole.
+    flazel_put() {
+        if cmp -s "$1" "$2"; then
+            return 0
+        fi
+        _fz_tmp="$2.tmp.$$"
+        cp "$1" "$_fz_tmp"
+        chmod u+w "$_fz_tmp"
+        mv -f "$_fz_tmp" "$2"
+    }
+
+    # Point symlink $2 at $1. `ln -sfn` would unlink first and leave the path
+    # briefly absent, so skip when it already points there, otherwise rename a
+    # temporary link over it.
+    flazel_link() {
+        if [ "$(readlink "$2" 2>/dev/null)" = "$1" ]; then
+            return 0
+        fi
+        # `mv -T` refuses to overwrite a real directory, so it has to go.
+        if [ -d "$2" ] && [ ! -L "$2" ]; then
+            rm -rf "$2"
+        fi
+        _fz_tmp="$2.tmp.$$"
+        ln -sfn "$1" "$_fz_tmp"
+        mv -Tf "$_fz_tmp" "$2"
+    }
+
+    ${mkStateDirFunction pkgs}
+  '';
+
+  # The setup proper, run from the workspace root after mkSetupHelpers. It
+  # writes one file in the workspace, the link rcLink to the generated
+  # bazelrc in flazel_state_dir, which names depsTree with --repo_env.
+  #
+  # It runs on every `nix develop` entry, also while another bazel is starting,
+  # so nothing a bazel reads is ever absent: try-import accepts an absent file
+  # as silently as an empty one, and a bazel starting in that window loses its
+  # toolchain flags. The rc and the link are replaced by rename, each only when
+  # it changes.
+  mkFlazelDepsSetupBody =
     {
       pkgs,
       caches,
-      # Bazel module name -> source path, each an --override_module in
-      # .bazelrc.nix; flazel injects its own entry.
+      # Bazel module name -> source path, each an --override_module in the
+      # generated bazelrc; flazel injects its own entry.
       moduleOverrides ? { },
       # --lockfile_mode for every command; null keeps Bazel's default.
       lockfileMode ? null,
       # Language-specific toolchain registration lines (e.g. --extra_toolchains)
       toolchainLines ? "",
-      # Optional: additional setup for toolchain/libs (provided by language modules)
+      # Optional: additional setup provided by language modules
       extraSetup ? "",
       # Startup options for every Bazel call in the workspace.
       startupOptions,
-      # The perl of bazel/nix_perl.bzl's toolchains, or null for none.
-      perl,
+      # mkDepsTree's result; its perl entry registers the perl toolchains.
+      depsTree,
+      # rc files the generated bazelrc imports, after its own lines.
+      bazelrcFragments,
     }:
     let
       bazelrc = pkgs.writeText "flazel-bazelrc.nix" (mkBazelrcContent {
@@ -77,86 +172,50 @@ rec {
         # Ahead of the perls rules_perl registers, which it downloads.
         toolchainLines =
           toolchainLines
-          + pkgs.lib.optionalString (perl != null) "build --extra_toolchains=@${perlRepo}//:all\n";
+          + pkgs.lib.optionalString (
+            depsTree.entries ? ${perlDir}
+          ) "build --extra_toolchains=@${perlRepo}//:all\n";
       });
     in
     ''
-      # ${nixDepsDir} is SHARED STATE that bazel reads, and this setup runs on every
-      # `nix develop` entry -- including `nix develop --command bazel ...`, the form a
-      # consumer is told to use per command, so it routinely runs while another bazel
-      # invocation is starting.
-      #
-      # It used to `rm -rf` the directory and rebuild it. For the length of two
-      # recursive cache copies, every file a consumer's .bazelrc try-imports was
-      # ABSENT, and so was ${nixDepsDir}/libs. try-import accepts an absent file in
-      # silence exactly as it accepts an empty one, so a bazel start landing in that
-      # window lost its toolchain flags with no error and failed later somewhere
-      # unrelated -- as missing headers for libraries the toolchain names, which is
-      # how this was found.
-      #
-      # So nothing is deleted wholesale, and every piece is replaced only when its
-      # content changes. These are all copies of immutable store paths, so "changes"
-      # is false except after a flake update: the usual entry now touches nothing,
-      # which also stops a large recursive copy from running every time.
-      #
-      # Only genuinely mutable state is a real file here: the two caches, which bazel
-      # writes into. Everything else in ${nixDepsDir} is a pure function of the
-      # configuration, so it is built once into the store and reached by one symlink,
-      # rather than assembled in place on every entry. A language module that merges
-      # several toolchains into one tree does that merge in a derivation, not in this
-      # hook: the result is identical, it is cached, and the entry then costs one
-      # readlink instead of a subprocess per entry per file.
-      #
-      # These two helpers are part of the dev shell's contract. They are defined before
-      # extraSetup is interpolated, so a language module may call them, and they are
-      # still in scope in the consumer's own shellHook, which the core dev shell
-      # appends after this.
-
-      # Replace $2 with the file $1, only if it differs, by rename (atomic within a
-      # filesystem) so a reader sees the old file whole or the new one whole. Needed
-      # only where a file cannot be a store path: the build appends cache flags to
-      # .bazelrc.nix that are sandbox-absolute, so that one is written, not linked.
-      flazel_put() {
-          if cmp -s "$1" "$2"; then
-              return 0
+      # What older flazel versions wrote into the workspace. rm never follows a
+      # link, so a link's target stays; only a link named flazel was flazel's.
+      # Only the four names under rm -rf were ever real directories of flazel's;
+      # a directory under any other name stays.
+      if [ -L ${oldDepsDir} ]; then
+          echo "flazel: $PWD/${oldDepsDir} is a link; flazel leaves it alone." >&2
+      elif [ -d ${oldDepsDir} ]; then
+          rm -rf ${
+            pkgs.lib.concatMapStringsSep " " (name: "${oldDepsDir}/${name}") [
+              "toolchains"
+              "libs"
+              "repo-cache"
+              "registry"
+            ]
+          }
+          for _fz_old in ${
+            pkgs.lib.concatMapStringsSep " " (name: "${oldDepsDir}/${name}") [
+              "perl"
+              "cc_toolchains.json"
+              ".bazelrc.nix"
+              ".toolchain-marker"
+              "cc_default_toolchain"
+              ".cache-stamp"
+              "*.tmp.*"
+              ".*.tmp.*"
+              ".bazelrc.nix.new.*"
+            ]
+          }; do
+              [ -d "$_fz_old" ] && [ ! -L "$_fz_old" ] || rm -f "$_fz_old"
+          done
+          if [ -L ${oldDepsDir}/flazel ]; then
+              rm -f ${oldDepsDir}/flazel
           fi
-          _fz_tmp="$2.tmp.$$"
-          cp "$1" "$_fz_tmp"
-          chmod u+w "$_fz_tmp"
-          mv -f "$_fz_tmp" "$2"
-      }
-
-      # Point symlink $2 at $1. `ln -s` without -f fails when the link exists, which
-      # is why the `rm -rf` above was load-bearing; `ln -sfn` would unlink first and
-      # leave the path briefly absent, which is the same hazard in miniature. Skip
-      # when it already points there, otherwise rename a temporary link over it.
-      flazel_link() {
-          if [ "$(readlink "$2" 2>/dev/null)" = "$1" ]; then
-              return 0
+          if ! rmdir ${oldDepsDir} 2>/dev/null; then
+              echo "flazel: $PWD/${oldDepsDir} is no longer flazel's; it still holds:" \
+                  $(ls -A ${oldDepsDir}) >&2
           fi
-          # A real directory at the destination is the layout this replaced, which
-          # assembled these trees in place. `mv -T` refuses to overwrite one, so it has
-          # to go. That reopens the absence window for exactly the single entry that
-          # upgrades a stale layout, which is the only way to leave that layout behind
-          # at all; every entry after it takes the branch above and writes nothing.
-          if [ -d "$2" ] && [ ! -L "$2" ]; then
-              rm -rf "$2"
-          fi
-          _fz_tmp="$2.tmp.$$"
-          ln -sfn "$1" "$_fz_tmp"
-          mv -Tf "$_fz_tmp" "$2"
-      }
-
-      mkdir -p ${nixDepsDir}
-
-      # The caches are directories, so they cannot be swapped by a single rename.
-      # Gating them on which store paths they came from means the copy happens once
-      # per flake change rather than once per entry, and the brief window when it
-      # does run fails LOUDLY (bazel reports a missing repository cache) rather than
-      # silently dropping flags.
-      # Layout of older flazel versions: an in-workspace repository cache and
-      # file:// registry copy.
-      rm -rf ${nixDepsDir}/repo-cache ${nixDepsDir}/registry ${nixDepsDir}/.cache-stamp
+      fi
 
       # Bazel writes into its repository cache and, from Bazel 9, refuses one
       # inside the workspace. It is content-addressed, so one per user serves
@@ -169,30 +228,39 @@ rec {
       # and the directory stays writable for a fetch no lockfile covers.
       _fz_repo_cache="''${XDG_CACHE_HOME:-$HOME/.cache}/flazel/repo-cache"
       _fz_seeded="$_fz_repo_cache/.seeded/$(basename ${caches.bazelRepoCache})"
-      if [ ! -e "$_fz_seeded" ]; then
-          mkdir -p "$_fz_repo_cache/.seeded"
-          cp -rn ${caches.bazelRepoCache}/. "$_fz_repo_cache"
-          chmod -R u+w "$_fz_repo_cache"
-          touch "$_fz_seeded"
+      if [ ! -e "$_fz_seeded" ] && ! {
+          mkdir -p "$_fz_repo_cache/.seeded" &&
+              cp -rn ${caches.bazelRepoCache}/. "$_fz_repo_cache" &&
+              chmod -R u+w "$_fz_repo_cache" &&
+              touch "$_fz_seeded"
+      }; then
+          echo "flazel: cannot seed the repository cache $_fz_repo_cache." >&2
       fi
 
-      # The perl exists before a .bazelrc.nix registers it, and is gone only
-      # after none does.
-      ${pkgs.lib.optionalString (perl != null) "flazel_link ${perl} ${nixDepsDir}/${perlDir}"}
-
-      # Framework bazelrc (module overrides + toolchains) plus the repository
-      # cache, whose path is only known here.
-      _fz_rc="${nixDepsDir}/.bazelrc.nix.new.$$"
-      cat ${bazelrc} > "$_fz_rc"
-      echo "common --repository_cache=$_fz_repo_cache" >> "$_fz_rc"
-      ${pkgs.lib.concatMapStrings (option: ''
-        echo "startup ${option}" >> "$_fz_rc"
-      '') startupOptions}
-      flazel_put "$_fz_rc" ${nixDepsDir}/.bazelrc.nix
-      rm -f "$_fz_rc"
-      ${pkgs.lib.optionalString (perl == null) "rm -f ${nixDepsDir}/${perlDir}"}
+      # A link is made only to an rc written whole; without one, any link
+      # already there stays as it was.
+      _fz_state=$(flazel_state_dir "$PWD")
+      _fz_rc="$_fz_state/bazelrc.new.$$"
+      if mkdir -p "$_fz_state" &&
+          printf '%s\n' \
+              "import ${bazelrc}" \
+              "common --repo_env=${depsDirEnv}=${depsTree}" \
+              "common --repository_cache=$_fz_repo_cache" \
+              ${
+                pkgs.lib.concatMapStrings (option: ''"startup ${option}" '') startupOptions
+                + pkgs.lib.concatMapStrings (fragment: ''"import ${fragment}" '') bazelrcFragments
+              } >"$_fz_rc" &&
+          flazel_put "$_fz_rc" "$_fz_state/bazelrc"; then
+          flazel_link "$_fz_state/bazelrc" ${rcLink}
+      else
+          echo "flazel: cannot write $_fz_state/bazelrc; $PWD/${rcLink} is left as it was." >&2
+      fi
+      rm -f "$_fz_rc" 2>/dev/null || true
       ${extraSetup}
     '';
+
+  # The whole setup, for a shell or build already at the workspace root.
+  mkFlazelDepsSetup = args: mkSetupHelpers args.pkgs + mkFlazelDepsSetupBody args;
 
   # Generic Bazel build derivation
   mkFlazelDerivation =
@@ -209,21 +277,28 @@ rec {
       # resolved module graph depends on the Bazel version, so a project tested
       # against several versions keeps one lockfile per version.
       lockFile ? null,
-      # Bazel module name -> source path, each an --override_module in
-      # .bazelrc.nix; flazel injects its own entry.
+      # Bazel module name -> source path, each an --override_module in the
+      # generated bazelrc; flazel injects its own entry.
       moduleOverrides ? { },
-      # Optional: extra setup script (for language-specific toolchain/libs)
+      # Optional: extra setup script (language-specific)
       extraDepsSetup ? "",
-      # Language-specific toolchain registration lines for .bazelrc.nix
+      # Language-specific toolchain registration lines for the generated bazelrc
       toolchainLines ? "",
+      # Language-specific deps tree entries: path in the tree -> store path.
+      depsEntries ? { },
       # The perl rules_perl targets run with (bazel/nix_perl.bzl), or null to
       # leave them to rules_perl's downloaded perls.
       perl ? null,
+      # rc files the generated bazelrc imports, after flazel's own lines.
+      bazelrcFragments ? [ ],
       nativeBuildInputs ? [ ],
       buildInputs ? [ ],
       runtimeDependencies ? [ ],
     }:
     assert import ./bazel-floor.nix pkgs bazel;
+    let
+      depsTree = mkDepsTree { inherit pkgs depsEntries perl; };
+    in
     pkgs.stdenv.mkDerivation {
       inherit
         name
@@ -231,6 +306,8 @@ rec {
         installPhase
         runtimeDependencies
         ;
+
+      passthru = { inherit depsTree; };
 
       nativeBuildInputs = [
         (bazelWithUsrBinEnv { inherit pkgs bazel; })
@@ -242,6 +319,11 @@ rec {
 
       buildPhase = ''
         export HOME=$TMPDIR
+        if ${pkgs.lib.concatMapStringsSep " && " (m: "[ ! -e ${m} ]") workspaceMarkers}; then
+          echo "flazel: $PWD is not a Bazel workspace: it has none of" \
+            "${pkgs.lib.concatStringsSep ", " workspaceMarkers}." >&2
+          exit 1
+        fi
         ${pkgs.lib.optionalString (lockFile != null) ''
           cp ${lockFile} MODULE.bazel.lock
           chmod u+w MODULE.bazel.lock
@@ -252,12 +334,15 @@ rec {
             caches
             moduleOverrides
             toolchainLines
-            perl
+            depsTree
+            bazelrcFragments
             ;
           extraSetup = extraDepsSetup;
           # Every Bazel call of the build, also from tools, keeps this root.
           startupOptions = [ "--output_user_root=$TMPDIR/bazel" ];
         }}
+        # -e follows the link, so a dangling one fails too.
+        [ -e ${rcLink} ] || { echo "flazel: no bazelrc at ${rcLink}" >&2; exit 1; }
         bazel ${bazelCommand}
       '';
     };

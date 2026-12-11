@@ -11,7 +11,6 @@
 }:
 let
   inherit (pkgs) lib;
-  inherit (import ./constants.nix) nixDepsDir;
   inherit (import ./stop-marker.nix { inherit pkgs; }) forwardTerm nsInit;
   # What forwardTerm creates once the app stops a command.
   stopMarker = "$scratch/stopped";
@@ -241,6 +240,7 @@ let
   # command, so it ends only after the namespace has.
   variantNs = ''
     ${readBases}
+    ${(import ./derivation.nix).mkStateDirFunction pkgs}
     output_base=
     variant_ns() {
       shell=$1
@@ -271,14 +271,17 @@ let
         done
       fi
       evaluate "$shell" "$scratch/dev-env" ".#$shell" || return
-      mkdir -p ${nixDepsDir} || {
-        echo "update-locks: cannot make $PWD/${nixDepsDir}" >&2
+      # The setup's state directory, where a version's dev shell writes its
+      # bazelrc, and which the link in the project names for every version.
+      state=$(flazel_state_dir "$PWD")
+      mkdir -p "$state" || {
+        echo "update-locks: cannot make $state" >&2
         return 8
       }
       in_dev_shell "$shell" ns_entered ${pkgs.coreutils}/bin/env --ignore-signal=TERM \
         ${pkgs.bubblewrap}/bin/bwrap --json-status-fd 3 \
         --dev-bind / / --proc /proc --unshare-pid --as-pid-1 --die-with-parent \
-        --tmpfs "$PWD/${nixDepsDir}" --tmpfs "$output_base" \
+        --tmpfs "$state" --tmpfs "$output_base" \
         --tmpfs "$install_root" --tmpfs "$scratch/ns" \
         --ro-bind-data 6 "$scratch/ns/dev-env" \
         --setenv FLAZEL_DEV_ENV "$scratch/ns/dev-env" \

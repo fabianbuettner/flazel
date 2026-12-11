@@ -1076,7 +1076,7 @@
     },
     "@@flazel+//bazel:nix_cc.bzl%nix_cc": {
       "general": {
-        "bzlTransitiveDigest": "/KKxUaweNEocIfUtEm8oxtq/nKofe3V7eKC5y3jfocU=",
+        "bzlTransitiveDigest": "TJty91upwoEW9BaP/ajYGYPJQu5m7CX1kiSSAFfWAZE=",
         "usagesDigest": "qk8cOpmWSDhwy6B8YsqBbwYXvwS4N0fRA7rNawXSU3s=",
         "recordedFileInputs": {},
         "recordedDirentsInputs": {},
@@ -1085,7 +1085,7 @@
           "local_config_cc_default": {
             "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_cc_repo",
             "attributes": {
-              "path": ".nix-bazel-deps/toolchains/default/cc",
+              "path": "toolchains/default/cc",
               "toolchain_name": "default",
               "toolchains": [
                 "default"
@@ -1095,7 +1095,7 @@
           "local_config_cc_default_deps": {
             "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_cc_deps_repo",
             "attributes": {
-              "path": ".nix-bazel-deps/toolchains/default/deps"
+              "path": "toolchains/default/deps"
             }
           },
           "local_config_cc_ios": {
@@ -1128,7 +1128,7 @@
     },
     "@@flazel+//bazel:nix_rust.bzl%nix_rust": {
       "general": {
-        "bzlTransitiveDigest": "s7VEFsGGg4EdihXQ7lEn3cPmsipDtgaWrHyGIdbaFgw=",
+        "bzlTransitiveDigest": "wzrHg/gNjyFJ3acMAeSU7tGjFP3HzuHof251U7VfQ9g=",
         "usagesDigest": "PHylJQmKk3PvusdnGgBm1GzMBkyQK9oHjGarUNT/AQM=",
         "recordedFileInputs": {},
         "recordedDirentsInputs": {},
@@ -1137,7 +1137,7 @@
           "local_config_rust_default": {
             "repoRuleId": "@@flazel+//bazel:nix_rust.bzl%_nix_rust_repo",
             "attributes": {
-              "path": ".nix-bazel-deps/toolchains/default/rust",
+              "path": "toolchains/default/rust",
               "toolchain_name": "default"
             }
           }

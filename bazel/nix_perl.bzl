@@ -1,18 +1,18 @@
 """rules_perl target and exec toolchains over the Nix perl that a dev shell or
-build given `perl` links at .nix-bazel-deps/PERL_DIR. The consumer names the
+build given `perl` puts at PERL_DIR in its deps tree. The consumer names the
 repo PERL_REPO. See README, Perl.
 """
 
-load(":nix_common.bzl", "NIX_DEPS_DIR", "dir_exists", "host_constraints", "resolve_path")
+load(":nix_common.bzl", "dir_exists", "host_constraints", "resolve_path")
 
-# The perl's link in NIX_DEPS_DIR; Nix reads both names via constants.nix.
+# The perl's link in the deps tree; Nix reads both names via constants.nix.
 PERL_DIR = "perl"
 
 # The name the consumer gives the repo.
 PERL_REPO = "nix_perl"
 
 def _nix_perl_impl(repository_ctx):
-    perl = resolve_path(repository_ctx, NIX_DEPS_DIR + "/" + PERL_DIR)
+    perl = resolve_path(repository_ctx, PERL_DIR)
     if not dir_exists(repository_ctx, perl + "/bin"):
         fail("No Nix perl at {}. Pass `perl = pkgs.perl` to flazel's dev shell or mkDerivation.".format(perl))
 
@@ -50,5 +50,5 @@ toolchain(
 nix_perl = repository_rule(
     implementation = _nix_perl_impl,
     local = True,
-    doc = "rules_perl target and exec toolchains over the Nix perl in .nix-bazel-deps.",
+    doc = "rules_perl target and exec toolchains over the Nix perl in the deps tree.",
 )

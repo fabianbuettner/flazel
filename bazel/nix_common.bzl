@@ -1,17 +1,25 @@
 """Common utilities for Nix-Bazel integration.
 
-Shared helpers for repository rules and module extensions that interface
-with .nix-bazel-deps/.
+Shared helpers for the repository rules that read the deps tree, the store
+path a flazel dev shell or build names in DEPS_DIR_ENV.
 """
 
-# Single source of truth for the deps-dir layout. The Nix half
-# (lib/core/constants.nix) reads it out of this file, so keep it on its own
+# Single source of truth for these names. The Nix half
+# (lib/core/constants.nix) reads them out of this file, so keep each on its own
 # line in the form `NAME = "value"`.
-NIX_DEPS_DIR = ".nix-bazel-deps"
 
-# Name of the BUILD file of each repo the Nix side generates in NIX_DEPS_DIR,
-# which the repository rules install as BUILD.bazel. Not a BUILD file name, so
-# the deps dir holds no package for `//...` to load.
+# The --repo_env variable naming the deps tree. Only repository rules may read
+# it: a module extension that does records the machine path in the lockfile.
+DEPS_DIR_ENV = "FLAZEL_DEPS_DIR"
+
+# The link at the workspace root to the generated bazelrc.
+RC_LINK = ".bazelrc.flazel"
+
+# The in-workspace directory of older flazel versions, which the setup clears.
+OLD_DEPS_DIR = ".nix-bazel-deps"
+
+# Name of the BUILD file of each repo the Nix side generates in the deps tree,
+# which the repository rules install as BUILD.bazel.
 GENERATED_BUILD = "repo.BUILD"
 
 def path_exists(ctx, path):
@@ -70,18 +78,39 @@ def symlink_if_exists(ctx, src, name):
         return True
     return False
 
-def resolve_path(ctx, relative_path = NIX_DEPS_DIR):
-    """Resolve a relative path from the workspace root.
+def deps_dir(repository_ctx):
+    """The deps tree DEPS_DIR_ENV names; fails when it is unset or gone.
 
     Args:
-      ctx: repository_ctx or module_ctx.
-      relative_path: path relative to workspace root (defaults to .nix-bazel-deps).
+      repository_ctx: the repository rule's context.
 
     Returns:
       Absolute path string.
     """
-    workspace_root = ctx.path(Label("@@//:MODULE.bazel")).dirname  # buildifier: disable=canonical-repository
-    return str(workspace_root) + "/" + relative_path
+    path = repository_ctx.getenv(DEPS_DIR_ENV)
+    if not path:
+        fail("{env} is not set. Run Bazel in a flazel dev shell (nix develop) or mkDerivation, in a workspace whose .bazelrc has `try-import %workspace%/{link}`.".format(
+            env = DEPS_DIR_ENV,
+            link = RC_LINK,
+        ))
+    if not dir_exists(repository_ctx, path):
+        fail("{env} names {path}, which does not exist (garbage-collected?). Re-enter the dev shell.".format(
+            env = DEPS_DIR_ENV,
+            path = path,
+        ))
+    return path
+
+def resolve_path(repository_ctx, relative_path):
+    """Resolve a path relative to the deps tree.
+
+    Args:
+      repository_ctx: the repository rule's context.
+      relative_path: path relative to the deps tree.
+
+    Returns:
+      Absolute path string.
+    """
+    return deps_dir(repository_ctx) + "/" + relative_path
 
 def repo_source(repository_ctx):
     """Common preamble for the Nix toolchain/deps repository rules.
@@ -96,25 +125,3 @@ def repo_source(repository_ctx):
     """
     path = resolve_path(repository_ctx, repository_ctx.attr.path)
     return path, path_exists(repository_ctx, path + "/" + GENERATED_BUILD)
-
-def init_extension(module_ctx):
-    """Common preamble for Nix module extensions.
-
-    Checks that .nix-bazel-deps exists. Does NOT read any machine-local state
-    into the extension: the extensions emit repo specs that are a pure function
-    of the declared toolchains/packages, and each repo rule decides real-vs-stub
-    at fetch time (see nix_cc.bzl / nix_rust.bzl). That keeps MODULE.bazel.lock
-    portable across environments that set up different toolchain subsets (e.g. a
-    single-toolchain `nix build` vs a multi-toolchain dev shell), so no marker
-    file is needed to force re-evaluation.
-
-    Args:
-      module_ctx: the module extension context.
-
-    Returns:
-      Absolute path to .nix-bazel-deps.
-    """
-    nix_deps = resolve_path(module_ctx)
-    if not dir_exists(module_ctx, nix_deps):
-        fail("Nix dependencies not found at {}. Run 'nix develop' first.".format(nix_deps))
-    return nix_deps
