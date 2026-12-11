@@ -325,11 +325,13 @@ def _executable_relocation_features(model, elf, links_statically):
             flag_set(
                 actions = [ACTION_NAMES.cpp_link_executable],
                 flag_groups = [flag_group(flags = [link_flag])],
+                # fully_static_link links -static-pie in place of -pie.
+                with_features = [with_feature_set(not_features = ["fully_static_link"])] if model == "pie" and not links_statically else [],
             ),
         ],
     )]
 
-# Only static = true links statically, as -static or -static-pie (_static_link_features).
+# Only static = true and fully_static_link link statically, as -static or -static-pie.
 # The token after each -Xlinker is the linker's, as -Wl,-static is.
 def _refuse_static_driver_flag(link_flags):
     linker_token = False
@@ -340,6 +342,48 @@ def _refuse_static_driver_flag(link_flags):
             linker_token = True
         elif flag in ["-static", "--static", "-static-pie"]:
             fail("flazel: target.linkFlags passes %s: remove it and set static = true, which links -static, or -static-pie under relocationModel = \"pie\"." % flag)
+
+# README.md, "Fully static executables". Its no-op form keeps out rules_cc's legacy one,
+# -static on every link; a marker fails analysis where it cannot be honoured.
+def _fully_static_link_features(ctx, elf):
+    if ctx.attr.object_format == "macho":
+        return _unsupported_fully_static_link("macho_executables_are_dynamic")
+    if not elf or ctx.attr.links_statically:
+        return [feature(name = "fully_static_link")]
+    if ctx.attr.link_flags_replaced:
+        return _unsupported_fully_static_link("target_link_flags_replace_flazels")
+    if not ctx.attr.libc_static:
+        return _unsupported_fully_static_link("libc_has_no_static_archives")
+    return [feature(
+        name = "fully_static_link",
+        provides = ["dynamic_sanitizer_runtime"],
+        flag_sets = [flag_set(
+            actions = [ACTION_NAMES.cpp_link_executable],
+            flag_groups = [flag_group(flags = [
+                "-static-pie" if ctx.attr.relocation_model == "pie" else "-static",
+                "-L" + _with_deps_root(ctx, [ctx.attr.libc_static])[0],
+            ])],
+        )],
+    )]
+
+def _dynamic_link_flags_features(ctx):
+    if not ctx.attr.dynamic_link_flags:
+        return []
+    return [feature(
+        name = "dynamic_link_flags",
+        enabled = True,
+        flag_sets = [flag_set(
+            actions = _LINK_ACTIONS,
+            flag_groups = [flag_group(flags = _with_deps_root(ctx, ctx.attr.dynamic_link_flags))],
+            with_features = [with_feature_set(not_features = ["fully_static_link"])],
+        )],
+    )]
+
+def _unsupported_fully_static_link(marker):
+    return [
+        feature(name = marker, enabled = True, provides = ["fully_static_link_unsupported"]),
+        feature(name = "fully_static_link", provides = ["fully_static_link_unsupported"]),
+    ]
 
 # A static ELF toolchain's -static; under "pie", _executable_relocation_features links -static-pie.
 def _static_link_features(elf, links_statically, model):
@@ -452,7 +496,7 @@ def _sanitizer_features(ctx):
             "asan",
             ["-fsanitize=address", "-fno-omit-frame-pointer", "-fno-sanitize-recover=all"],
             ["-fsanitize=address"] + link_flags,
-            provides = ["sanitizer"],
+            provides = ["sanitizer", "dynamic_sanitizer_runtime"],
         ))
     if ctx.attr.supports_ubsan:
         features.append(_sanitizer_feature(
@@ -472,7 +516,7 @@ def _sanitizer_features(ctx):
             "tsan",
             ["-fsanitize=thread", "-fno-omit-frame-pointer"],
             ["-fsanitize=thread"] + link_flags,
-            provides = ["sanitizer"],
+            provides = ["sanitizer", "dynamic_sanitizer_runtime"],
         ))
     return features
 
@@ -503,7 +547,7 @@ def _impl(ctx):
     elf = ctx.attr.object_format == "elf"
     pic = ctx.attr.relocation_model == "pic"
     if elf:
-        _refuse_static_driver_flag(ctx.attr.link_flags)
+        _refuse_static_driver_flag(ctx.attr.link_flags + ctx.attr.dynamic_link_flags)
     if pic:
         relocation_features = [] if targets_windows else _pic_features(elf)
     else:
@@ -739,7 +783,7 @@ def _impl(ctx):
                 with_features = [with_feature_set(features = ["dbg"])],
             )],
         ),
-    ] + (_windows_features() if targets_windows else []) + relocation_features + _static_link_features(elf, ctx.attr.links_statically, ctx.attr.relocation_model) + (_elf_features(ctx.attr.loads_shared_objects) if elf else []) + (_clang_features() if ctx.attr.is_clang else []) + (_mingw_gcc_features(ctx.attr.target_cpu) if ctx.attr.compiler == "mingw-gcc" else []) + parse_headers_features + _embed_dir_features(ctx.attr.supports_embed_dir) + _sanitizer_features(ctx)
+    ] + (_windows_features() if targets_windows else []) + relocation_features + _static_link_features(elf, ctx.attr.links_statically, ctx.attr.relocation_model) + _dynamic_link_flags_features(ctx) + _fully_static_link_features(ctx, elf) + (_elf_features(ctx.attr.loads_shared_objects) if elf else []) + (_clang_features() if ctx.attr.is_clang else []) + (_mingw_gcc_features(ctx.attr.target_cpu) if ctx.attr.compiler == "mingw-gcc" else []) + parse_headers_features + _embed_dir_features(ctx.attr.supports_embed_dir) + _sanitizer_features(ctx)
 
     return cc_common.create_cc_toolchain_config_info(
         ctx = ctx,
@@ -782,9 +826,15 @@ cc_toolchain_config = rule(
         "cxx_standard": attr.string(mandatory = True),
         # The toolchain's deps repo, for the @DEPS@ substitution.
         "deps": attr.label(mandatory = True),
+        # The rpath and interpreter flags only a dynamic executable may carry.
+        "dynamic_link_flags": attr.string_list(mandatory = True),
         "freestanding": attr.bool(mandatory = True),
         "is_clang": attr.bool(mandatory = True),
+        # glibc's archive directory under @DEPS@, or empty where libc has none.
+        "libc_static": attr.string(mandatory = True),
         "link_flags": attr.string_list(mandatory = True),
+        # Whether target.linkFlags replaced flazel's link flags.
+        "link_flags_replaced": attr.bool(mandatory = True),
         # Whether the target OS loads shared objects; bare metal does not.
         "loads_shared_objects": attr.bool(mandatory = True),
         "lto_flag": attr.string(mandatory = True),

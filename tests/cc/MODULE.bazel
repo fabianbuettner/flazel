@@ -68,15 +68,29 @@ nix_cc.package(
 
 # Shared objects and no archive: no static form.
 nix_cc.package(name = "shonly")
+
+# ordera needs orderb, which no Bazel edge says (static_link/BUILD.bazel).
+nix_cc.package(name = "ordera")
+nix_cc.package(name = "orderb")
+
+# Headers and lib/cmake only, no library (static_link/BUILD.bazel).
+nix_cc.package(name = "cmakeonly")
+
+# hookn calls hook(), which a consumer library defines (static_link/BUILD.bazel).
+nix_cc.package(name = "hookn")
 use_repo(
     nix_cc,
+    "cmakeonly",
     "dataprobe",
     "dataprobe_no_match",
     "headers_probe",
+    "hookn",
     "local_config_cc_clang",
     "local_config_cc_default",
     "local_config_cc_default_deps",
     "local_config_cc_musl",
+    "ordera",
+    "orderb",
     "pcprobe",
     "pcprobe_foreign",
     "pcprobe_missing",

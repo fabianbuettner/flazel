@@ -1,0 +1,156 @@
+load("@flazel//bazel/cc:fully_static.bzl", "fully_static_binary")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_shared_library", "cc_test")
+load(":tool_consumer.bzl", "tool_consumer")
+
+# The fully_static_link feature on a closure of sources only, and its dynamic control.
+cc_binary(
+    name = "fully_static",
+    srcs = ["main.cc"],
+    features = ["fully_static_link"],
+)
+
+cc_binary(
+    name = "dynamic",
+    srcs = ["main.cc"],
+)
+
+cc_test(
+    name = "dynamic_test",
+    srcs = ["main.cc"],
+)
+
+# A nixpkgs library reached through an intermediate cc_library, linked by
+# fully_static_binary from the objects the dynamic test links too.
+cc_library(
+    name = "zuse",
+    srcs = ["zuse.cc"],
+    hdrs = ["zuse.h"],
+    deps = ["@zlib"],
+)
+
+cc_library(
+    name = "zmain",
+    srcs = ["zmain.cc"],
+    deps = [":zuse"],
+)
+
+fully_static_binary(
+    name = "fully_static_z",
+    deps = [":zmain"],
+)
+
+# cc_shared_library still sees a nixpkgs library through the static form's wrapper.
+cc_shared_library(
+    name = "zuse_shared",
+    deps = [":zuse"],
+)
+
+cc_test(
+    name = "z_test",
+    srcs = ["z_test.cc"],
+    deps = [":zuse"],
+)
+
+# The tool in the target configuration, as a test's data.
+cc_test(
+    name = "uses_tool",
+    srcs = ["uses_tool.cc"],
+    args = ["$(rootpath :fully_static_z)"],
+    data = [":fully_static_z"],
+)
+
+# The tool in the exec configuration, as a consumer's single-file executable.
+tool_consumer(
+    name = "tool_run",
+    tool = ":fully_static_z",
+)
+
+# The attribute form with a nixpkgs library: the shared object fails the link.
+cc_binary(
+    name = "plain_fs_z",
+    features = ["fully_static_link"],
+    tags = ["manual"],
+    deps = [":zmain"],
+)
+
+# rules_cc links deps in order, so @orderb before @ordera, which needs it.
+cc_library(
+    name = "first_uses_orderb",
+    deps = ["@orderb"],
+)
+
+cc_library(
+    name = "then_uses_ordera",
+    deps = ["@ordera"],
+)
+
+cc_library(
+    name = "order_main",
+    srcs = ["order_main.cc"],
+    deps = [
+        ":first_uses_orderb",
+        ":then_uses_ordera",
+    ],
+)
+
+fully_static_binary(
+    name = "order",
+    deps = [":order_main"],
+)
+
+# @hookn calls hook(), defined by hook_def, which no edge connects to @hookn; rules_cc
+# links hook_def's archive before @hookn needs it.
+cc_library(
+    name = "hook_def",
+    srcs = ["hook_def.cc"],
+)
+
+cc_library(
+    name = "hook_user",
+    srcs = ["hook_user.cc"],
+    deps = ["@hookn"],
+)
+
+cc_library(
+    name = "hook_main",
+    srcs = ["hook_main.cc"],
+    deps = [
+        ":hook_def",
+        ":hook_user",
+    ],
+)
+
+fully_static_binary(
+    name = "hook",
+    deps = [":hook_main"],
+)
+
+# A package with a lib/ that holds no library: no rpath, and nothing in the static link.
+cc_library(
+    name = "cmakeonly_main",
+    srcs = ["cmakeonly_main.cc"],
+    deps = ["@cmakeonly"],
+)
+
+cc_binary(
+    name = "cmakeonly_dynamic",
+    deps = [":cmakeonly_main"],
+)
+
+fully_static_binary(
+    name = "cmakeonly_static",
+    deps = [":cmakeonly_main"],
+)
+
+# A package with a shared object and no archive has no static form.
+cc_library(
+    name = "uses_shonly",
+    tags = ["manual"],
+    deps = ["@shonly"],
+)
+
+fully_static_binary(
+    name = "shonly_static",
+    tags = ["manual"],
+    deps = [":uses_shonly"],
+)

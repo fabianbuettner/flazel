@@ -305,10 +305,6 @@ let
         ${fuseLinkerFlag}"-L@DEPS@/gcc-lib-shared/lib",
         "-L@DEPS@/gcc-lib/lib",
         "-L@DEPS@/libc/lib",
-        "-Wl,-rpath,${effectiveGcc.cc.lib or effectiveGcc.cc}/lib",
-        "-Wl,-rpath,${effectiveGcc.cc}/lib",
-        "-Wl,-rpath,${libc}/lib",
-        "-Wl,--dynamic-linker=${dynamicLinker}",
         "-B@DEPS@/binutils/bin",
         ${libstdcxxLinkFlags}
         "-lm",
@@ -320,17 +316,32 @@ let
         "-L@DEPS@/gcc-lib-shared/lib",
         "-L@DEPS@/gcc-lib/lib",
         "-L@DEPS@/libc/lib",
-        "-Wl,-rpath,${effectiveGcc.cc.lib or effectiveGcc.cc}/lib",
-        "-Wl,-rpath,${effectiveGcc.cc}/lib",
-        "-Wl,-rpath,${libc}/lib",
-        "-Wl,--dynamic-linker=${dynamicLinker}",
         "-B@DEPS@/binutils/bin",
         ${libstdcxxLinkFlags}
         "-lm",
         "-no-canonical-prefixes",
       '';
 
+  # Only a dynamic executable may carry them: a static-pie with an rpath or an
+  # interpreter links and then crashes at startup (cc_toolchain_config.bzl,
+  # fully_static_link).
+  defaultDynamicLinkFlags = pkgs.lib.optionalString (!isWindows && !effectiveStatic) ''
+    "-Wl,-rpath,${effectiveGcc.cc.lib or effectiveGcc.cc}/lib",
+    "-Wl,-rpath,${effectiveGcc.cc}/lib",
+    "-Wl,-rpath,${libc}/lib",
+    "-Wl,--dynamic-linker=${dynamicLinker}",
+  '';
+
+  linkFlagsReplaced = effectiveTarget ? linkFlags;
   linkFlags = effectiveTarget.linkFlags or defaultLinkFlags;
+  dynamicLinkFlags = if linkFlagsReplaced then "" else defaultDynamicLinkFlags;
+
+  # glibc's archives, for fully_static_link on a dynamic Linux toolchain.
+  libcStatic =
+    if needsDynamicLinker && libc != null && builtins.elem "static" (libc.outputs or [ ]) then
+      libc.static
+    else
+      null;
 
   # Include directories for libc (empty if bare metal)
   libcIncludeDirs =
@@ -477,7 +488,7 @@ let
   '';
   # A static ASan or TSan executable does not start.
   probesSanitizer = name: name == "ubsan" || !effectiveStatic;
-  linkFlagsFile = pkgs.writeText "link_flags" linkFlags;
+  linkFlagsFile = pkgs.writeText "link_flags" (linkFlags + "\n" + dynamicLinkFlags);
   # The Starlark list's strings, NUL-separated: parsed, never evaluated.
   parseLinkFlags = pkgs.writeText "parse_link_flags.py" ''
     import ast, sys
@@ -709,6 +720,10 @@ let
     ${cxxIsystemFlags}    ],
         link_flags = [${linkFlags}
     ],
+        dynamic_link_flags = [${dynamicLinkFlags}
+    ],
+        libc_static = "${pkgs.lib.optionalString (libcStatic != null) "@DEPS@/libc-static/lib"}",
+        link_flags_replaced = ${starlarkBool linkFlagsReplaced},
         cxx_standard = "${cxxStandard}",
         c_standard = "${cStandard}",
         freestanding = ${if freestanding then "True" else "False"},
@@ -834,6 +849,7 @@ let
     # shared C++ runtime for both gcc and clang.
     ln -s ${effectiveGcc.cc.lib or effectiveGcc.cc} $out/gcc-lib-shared
     ${if libc != null then "ln -s ${libc} $out/libc" else ""}
+    ${if libcStatic != null then "ln -s ${libcStatic} $out/libc-static" else ""}
     ${if libcDev != null then "ln -s ${libcDev} $out/libc-dev" else ""}
     ln -s ${if isClang then effectiveLlvmBintools else binutils} $out/binutils
     ${if threads != null then "ln -s ${threads} $out/threads" else ""}

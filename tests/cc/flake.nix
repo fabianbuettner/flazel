@@ -214,15 +214,34 @@
           $CC -shared -fPIC -o $out/lib/libshonly.so shonly.c
         '';
 
-        dataLibs = {
+        # Each library's archive and shared object; ordera needs orderb and does not say so.
+        orderProbe =
+          name: source:
+          pkgs.runCommandCC "flazel-${name}-probe" { } ''
+            mkdir -p $out/lib
+            echo ${pkgs.lib.escapeShellArg source} > ${name}.c
+            $CC -c -fPIC -o ${name}.o ${name}.c
+            ar rcs $out/lib/lib${name}.a ${name}.o
+            $CC -shared -o $out/lib/lib${name}.so ${name}.o
+          '';
+
+        probeLibs = {
           dataprobe = dataProbe;
           dataprobe_no_match = dataProbe;
           shonly = sharedOnlyProbe;
+          ordera = orderProbe "ordera" "int order_b(void); int order_a(void) { return order_b() + 1; }";
+          orderb = orderProbe "orderb" "int order_b(void) { return 2; }";
+          hookn = orderProbe "hookn" "int hook(void); int hook_n(void) { return hook(); }";
+          cmakeonly = pkgs.runCommand "flazel-cmakeonly-probe" { } ''
+            mkdir -p $out/include $out/lib/cmake
+            echo '#define CMAKEONLY_LINE "cmake-only ok"' > $out/include/cmakeonly.h
+            echo '# no library' > $out/lib/cmake/x.cmake
+          '';
         };
 
         gccArgs = {
           inherit pkgs;
-          nixpkgsLibs = dataLibs // {
+          nixpkgsLibs = probeLibs // {
             headers_probe = headersProbe;
             zlib = pkgs.zlib;
             # One package, declared five ways in MODULE.bazel.
@@ -343,13 +362,277 @@
             cfg = flazel.lib.cc.mkConfig (
               staticArgs
               // {
-                nixpkgsLibs = dataLibs // {
+                nixpkgsLibs = probeLibs // {
                   zlib = pkgs.pkgsStatic.zlib;
                 };
               }
             );
           };
         };
+
+        # Shell functions for the fully static checks.
+        staticLinkHelpers = ''
+          p=(--platforms=@local_config_cc_default//:platform)
+          # $1 has no INTERP, NEEDED or runpath, and file(1) calls it $2.
+          expect_static() {
+            local bin=$1 kind=$2 dyn what
+            what=$(${pkgs.file}/bin/file -L -b "$bin")
+            dyn=$(readelf -dW "$bin" 2>&1 || true)
+            echo "$bin: $what; $(grep -cE 'NEEDED|RUNPATH|RPATH' <<<"$dyn" || true) dynamic entries"
+            if readelf -lW "$bin" | grep -q INTERP; then fail "$bin has an INTERP header"; fi
+            if grep -qE 'NEEDED|RUNPATH|RPATH' <<<"$dyn"; then fail "$bin has a dynamic dependency"; fi
+            case $what in *"$kind"*) ;; *) fail "$bin is not $kind" ;; esac
+          }
+          # $1 has an INTERP header and NEEDED entries matching each regex after it.
+          expect_dynamic() {
+            local bin=$1 dyn needed
+            shift
+            dyn=$(readelf -dW "$bin" 2>&1 || true)
+            echo "$bin: NEEDED $(grep -o 'NEEDED.*' <<<"$dyn" | grep -o '\[.*\]' | tr '\n' ' ')"
+            readelf -lW "$bin" | grep -q INTERP || fail "$bin has no INTERP header"
+            for needed in "$@"; do
+              grep -qE "NEEDED.*\[$needed\]" <<<"$dyn" || fail "$bin does not need $needed"
+            done
+          }
+          # $1, run with an empty environment, prints $2.
+          prints() {
+            local got
+            got=$(env -i "$1") || fail "$1 exited $?"
+            echo "$1 printed: $got"
+            [ "$got" = "$2" ] || fail "$1 printed $got, want $2"
+          }
+          # Building $1 under the flags after $2 fails, its errors matching the regex $2.
+          refused() {
+            local target=$1 want=$2
+            shift 2
+            if bazel build "''${p[@]}" "$@" "$target" 2>$TMPDIR/refused.err; then
+              fail "$target $* built"
+            elif grep -m1 -E -- "$want" $TMPDIR/refused.err; then
+              echo "$target $* refused"
+            else
+              cat $TMPDIR/refused.err >&2
+              fail "$target $* failed for another reason"
+            fi
+          }
+        '';
+
+        # The fully_static_link feature on a source-only closure, beside the same source
+        # linked and tested dynamically in the same invocation.
+        mkFullyStaticCheck =
+          {
+            name,
+            args,
+            model,
+          }:
+          mkShellCheck {
+            inherit name;
+            variant = variants.default;
+            shell.toolchains.default = flazel.lib.cc.mkConfig (args // { relocationModel = model; });
+            script = ''
+              ${staticLinkHelpers}
+              bazel test "''${p[@]}" //static_link:fully_static //static_link:dynamic //static_link:dynamic_test \
+                || fail "could not build and test //static_link"
+              expect_static bazel-bin/static_link/fully_static ${
+                if model == "pie" then "static-pie linked" else "statically linked"
+              }
+              prints bazel-bin/static_link/fully_static "flazel static ok"
+              # The link names its static flag once and none of what makes a static-pie
+              # dynamic or crash: gcc reads -static-pie -pie as a dynamic PIE.
+              link=$(bazel aquery "''${p[@]}" 'mnemonic("CppLink", //static_link:fully_static)' --output=jsonproto \
+                | jq -r '(.actions // [])[].arguments | join(" ")' | sed 's/$/ /')
+              for flag in -pie -no-pie -rpath --dynamic-linker -static -static-pie; do
+                echo "$flag: $(grep -oE -- "[ ,]$flag[ ,=]" <<<"$link" | grep -c . || true)"
+              done
+              [ "$(grep -oE -- ' ${
+                if model == "pie" then "-static-pie" else "-static"
+              } ' <<<"$link" | grep -c .)" = 1 ] \
+                || fail "the link does not name ${if model == "pie" then "-static-pie" else "-static"} once"
+              if grep -qE -- ' -pie |[ ,]-rpath[ ,=]|--dynamic-linker' <<<"$link"; then
+                fail "the link passes -pie, an rpath or a dynamic linker"
+              fi${
+                pkgs.lib.optionalString (model == "pde") ''
+
+                  grep -q -- ' -no-pie ' <<<"$link" || fail "the link drops pde's -no-pie"''
+              }
+              expect_dynamic bazel-bin/static_link/dynamic 'libc\.so\.6'
+              prints bazel-bin/static_link/dynamic "flazel static ok"
+            '';
+          };
+        fullyStaticChecks = builtins.listToAttrs (
+          pkgs.lib.mapCartesianProduct
+            (
+              { compiler, model }:
+              pkgs.lib.nameValuePair "fully-static-${compiler}-${model}" (mkFullyStaticCheck {
+                name = "fully-static-${compiler}-${model}";
+                args = if compiler == "gcc" then gccArgs else clangArgs;
+                inherit model;
+              })
+            )
+            {
+              compiler = [
+                "gcc"
+                "clang"
+              ];
+              model = [
+                "pic"
+                "pde"
+                "pie"
+              ];
+            }
+        );
+
+        # fully_static_binary over a closure holding nixpkgs libraries: static, from the
+        # objects a dynamic test in the same invocation links, compiled once in one
+        # configuration; its nixpkgs libraries in an order no Bazel edge gives; single
+        # default output, run by bazel run and by an exec-configured consumer.
+        mkFullyStaticLibraryCheck =
+          {
+            name,
+            args,
+            model,
+            variant,
+          }:
+          mkShellCheck {
+            inherit name variant;
+            shell.toolchains.default = flazel.lib.cc.mkConfig (args // { relocationModel = model; });
+            script = ''
+              ${staticLinkHelpers}
+              targets=(//static_link:fully_static_z //static_link:z_test //static_link:uses_tool //static_link:order //static_link:hook //static_link:cmakeonly_static //static_link:cmakeonly_dynamic //static_link:tool_run${
+                pkgs.lib.optionalString (model == "pic") " //static_link:zuse_shared"
+              })
+              bazel test "''${p[@]}" "''${targets[@]}" 2>&1 | tee $TMPDIR/test.out \
+                || fail "could not build and test ''${targets[*]}"
+              grep -qE '//static_link:uses_tool +PASSED' $TMPDIR/test.out || fail "uses_tool did not pass"
+              z="z ${pkgs.zlib.version}"
+              kind="${if model == "pie" then "static-pie linked" else "statically linked"}"
+              expect_static bazel-bin/static_link/fully_static_z "$kind"
+              prints bazel-bin/static_link/fully_static_z "$z"
+              expect_static bazel-bin/static_link/order "$kind"
+              prints bazel-bin/static_link/order "order 3"
+              expect_static bazel-bin/static_link/hook "$kind"
+              prints bazel-bin/static_link/hook "hook 42"
+              expect_static bazel-bin/static_link/cmakeonly_static "$kind"
+              prints bazel-bin/static_link/cmakeonly_static "cmake-only ok"
+              if readelf -dW bazel-bin/static_link/cmakeonly_dynamic | grep -E 'RUNPATH|RPATH' | grep -qF "${probeLibs.cmakeonly}"; then
+                fail "cmakeonly_dynamic has a runpath to a lib/ without a library"
+              fi
+              bazel cquery "''${p[@]}" @cmakeonly --output=starlark --starlark:expr='providers(target)' >$TMPDIR/providers 2>$TMPDIR/cquery.err \
+                || { cat $TMPDIR/cquery.err >&2; fail "cquery of @cmakeonly failed"; }
+              grep -q FlazelStaticFormInfo $TMPDIR/providers || fail "@cmakeonly carries no static form, so fully_static_binary keeps it"
+              expect_dynamic bazel-bin/static_link/z_test 'libz\.so\.1'
+              readelf -dW bazel-bin/static_link/z_test | grep -E 'RUNPATH|RPATH' | grep -qF "${pkgs.zlib}/lib" \
+                || fail "z_test has no runpath to ${pkgs.zlib}/lib"
+              ${pkgs.lib.optionalString (model == "pic") ''
+                readelf -dW bazel-bin/static_link/libzuse_shared.so | grep -qE 'NEEDED.*\[libz\.so\.1\]' \
+                  || fail "libzuse_shared.so does not need libz.so.1"
+              ''}
+              # Both closures compile into one target output directory; the test trimming
+              # configuration shares it. tool_run's exec copy is the exec configuration's.
+              bazel aquery "''${p[@]}" \
+                'mnemonic("CppCompile", deps(//static_link:fully_static_z) + deps(//static_link:z_test))' --output=jsonproto \
+                | jq -r '([(.actions // [])[].configurationId] | unique) as $ids | (.configuration // [])[] | select(.id as $i | $ids | index($i)) | "\(.mnemonic) \(.checksum)"' \
+                > $TMPDIR/configs
+              cat $TMPDIR/configs
+              configs=$(cut -d' ' -f1 $TMPDIR/configs | grep -v -- '-exec' | sort -u)
+              echo "compile output directories: $configs"
+              [ "$(grep -c . <<<"$configs")" = 1 ] || fail "the closures compile into $(grep -c . <<<"$configs") output directories"
+              if grep -q -- '-ST-' <<<"$configs"; then fail "a closure compiles in a transitioned configuration"; fi
+              # One default output, which bazel run and a cfg = "exec" consumer take.
+              files=$(bazel cquery "''${p[@]}" --output=files 'config(//static_link:fully_static_z, target)' 2>$TMPDIR/cquery.err) \
+                || { cat $TMPDIR/cquery.err >&2; fail "cquery failed"; }
+              echo "default outputs: $files"
+              [ "$(grep -c . <<<"$files")" = 1 ] || fail "fully_static_z has $(grep -c . <<<"$files") default outputs"
+              ran=$(bazel run "''${p[@]}" //static_link:fully_static_z 2>$TMPDIR/run.err) \
+                || { cat $TMPDIR/run.err >&2; fail "bazel run failed"; }
+              [ "$ran" = "$z" ] || fail "bazel run printed $ran"
+              [ "$(cat bazel-bin/static_link/tool_run.txt)" = "$z" ] || fail "the exec tool printed $(cat bazel-bin/static_link/tool_run.txt)"
+              expect_static bazel-bin/static_link/tool_run.tool "$kind"
+              refused //static_link:plain_fs_z 'attempted static link of dynamic object'
+              refused //static_link:shonly_static 'shonly \(flazel-shared-only-probe\) ships shared objects but no static archive' --nobuild
+              ${pkgs.lib.optionalString (model == "pic" && variant.suffix == "") ''
+                # A path-mapped link would rewrite every path but those inside the GROUP script.
+                mapped=(--features=cpp_link_path_mapping --experimental_output_paths=strip)
+                bazel build "''${p[@]}" "''${mapped[@]}" //static_link:fully_static_z //static_link:hook \
+                  || fail "could not link under path mapping"
+                expect_static bazel-bin/static_link/fully_static_z "$kind"
+                prints bazel-bin/static_link/fully_static_z "$z"
+                expect_static bazel-bin/static_link/hook "$kind"
+                prints bazel-bin/static_link/hook "hook 42"
+              ''}'';
+          };
+        fullyStaticLibraryChecks = {
+          fully-static-library-gcc = mkFullyStaticLibraryCheck {
+            name = "fully-static-library-gcc";
+            args = gccArgs;
+            model = "pic";
+            variant = variants.default;
+          };
+          fully-static-library-clang-pie = mkFullyStaticLibraryCheck {
+            name = "fully-static-library-clang-pie";
+            args = clangArgs // {
+              nixpkgsLibs = probeLibs // {
+                zlib = pkgs.zlib;
+              };
+            };
+            model = "pie";
+            variant = variants.default;
+          };
+        }
+        // pkgs.lib.mapAttrs' (
+          _: variant:
+          pkgs.lib.nameValuePair "fully-static-library-gcc${variant.suffix}" (mkFullyStaticLibraryCheck {
+            name = "fully-static-library-gcc";
+            args = gccArgs;
+            model = "pic";
+            inherit variant;
+          })
+        ) otherVariants;
+
+        # asan and tsan: the attribute form fails analysis; fully_static_binary links
+        # dynamic and instrumented in the target configuration, where a test taking it as
+        # data runs, and static in the exec configuration. ubsan links static.
+        fullyStaticSanitizers = mkShellCheck {
+          name = "fully-static-sanitizers";
+          variant = variants.default;
+          shell.toolchains.default = gccCfg;
+          script = ''
+            ${staticLinkHelpers}
+            for san in asan tsan; do
+              refused //static_link:fully_static "Symbol dynamic_sanitizer_runtime is provided by all of the following features: ($san fully_static_link|fully_static_link $san)" --features=$san
+              bazel test "''${p[@]}" --features=$san //static_link:uses_tool //static_link:tool_run 2>&1 \
+                | tee $TMPDIR/test.out || fail "$san: could not build and test"
+              grep -qE '//static_link:uses_tool +PASSED' $TMPDIR/test.out || fail "$san: uses_tool did not pass"
+              expect_dynamic bazel-bin/static_link/fully_static_z "lib$san\.so\.[0-9]+" 'libz\.so\.1'
+              expect_static bazel-bin/static_link/tool_run.tool statically
+              readelf -sW bazel-bin/static_link/fully_static_z | grep -q "__''${san}_init" \
+                || fail "$san: the target copy names no __''${san}_init, so its absence below says nothing"
+              if readelf -sW bazel-bin/static_link/tool_run.tool | grep -q "__''${san}_init"; then
+                fail "$san: the exec tool is instrumented"
+              fi
+            done
+            bazel build "''${p[@]}" --features=ubsan //static_link:fully_static_z || fail "ubsan: could not build"
+            expect_static bazel-bin/static_link/fully_static_z statically
+            prints bazel-bin/static_link/fully_static_z "z ${pkgs.zlib.version}"
+          '';
+        };
+
+        # Mach-O cannot be analysed here; its generated toolchain declares no static libc
+        # and the macho object format the feature's refusal keys on.
+        fullyStaticMacho =
+          let
+            repo =
+              (flazel.lib.cc.mkConfig {
+                inherit pkgs;
+                target.triple = "aarch64-apple-darwin";
+              }).bazelNixDeps;
+          in
+          pkgs.runCommand "flazel-cc-fully-static-macho" { } ''
+            build=${repo}/toolchains/default/cc/repo.BUILD
+            grep -E 'object_format|libc_static|link_flags_replaced' $build
+            grep -qx '    object_format = "macho",' $build || { echo "FAIL: object_format" >&2; exit 1; }
+            grep -qx '    libc_static = "",' $build || { echo "FAIL: libc_static" >&2; exit 1; }
+            echo ok > $out
+          '';
 
         clangArgs = {
           inherit pkgs;
@@ -2009,6 +2292,15 @@
                 else
                   ""
               }
+              ${pkgs.lib.optionalString (f.args.static or false) ''
+                # fully_static_link adds nothing to a static toolchain's own -static or -static-pie.
+                fs_links=$(actions_of CppLink //static_link:fully_static | sed 's/$/ /')
+                [ -n "$fs_links" ] || fail "no link of //static_link:fully_static"
+                statics=$(grep -o -- ' -static ' <<<"$fs_links" | grep -c . || true)
+                echo "//static_link:fully_static links with $statics -static"
+                [ "$statics" = ${if model == "pie" then "0" else "1"} ] \
+                  || fail "fully_static_link changes the link's -static count to $statics"
+              ''}
               ${pkgs.lib.optionalString (!f.windows) ''
                 # $1 compiles only where its #error, $3, does not fire; $2: built or refused.
                 probe() {
@@ -3148,9 +3440,13 @@
           // staticLinkFlagsChecks
           // embedChecks
           // dataChecks
+          // fullyStaticChecks
+          // fullyStaticLibraryChecks
           // sanitizerChecks
           // {
             sanitizers-probe = sanitizersProbe;
+            fully-static-sanitizers = fullyStaticSanitizers;
+            fully-static-macho = fullyStaticMacho;
           };
       in
       {

@@ -12,3 +12,21 @@ bzl_library(
     visibility = ["//visibility:public"],
     deps = [":missing"],
 )
+
+bzl_library(
+    name = "static_form",
+    srcs = ["static_form.bzl"],
+    visibility = ["//visibility:public"],
+    deps = ["@rules_cc//cc/common"],
+)
+
+bzl_library(
+    name = "fully_static",
+    srcs = ["fully_static.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":static_form",
+        "@rules_cc//cc:find_cc_toolchain_bzl",
+        "@rules_cc//cc/common",
+    ],
+)

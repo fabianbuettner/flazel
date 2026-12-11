@@ -162,7 +162,7 @@
     "@@flazel+//bazel:nix_cc.bzl%nix_cc": {
       "general": {
         "bzlTransitiveDigest": "4Wh1KjQUwbmniIenSzkwgqNMY2WcY06gEQUrnZdrXEQ=",
-        "usagesDigest": "pzLzXRn4jcFTMZ387tkycRWyVxheQBuivBXN7ufvScE=",
+        "usagesDigest": "FqgjQLTx0X1seWd9LWLhKMH1PIILQuWL3zjLszc+WUY=",
         "recordedFileInputs": {},
         "recordedDirentsInputs": {},
         "envVariables": {},
@@ -970,6 +970,242 @@
             "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_alias_repo",
             "attributes": {
               "lib_name": "shonly",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl"
+              ]
+            }
+          },
+          "ordera_default": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
+            "attributes": {
+              "path": "libs/ordera_default",
+              "data": [],
+              "lib_name": "ordera",
+              "libs": [],
+              "pkgconfig": [],
+              "toolchain": "default",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl"
+              ]
+            }
+          },
+          "ordera_clang": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
+            "attributes": {
+              "path": "libs/ordera_clang",
+              "data": [],
+              "lib_name": "ordera",
+              "libs": [],
+              "pkgconfig": [],
+              "toolchain": "clang",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl"
+              ]
+            }
+          },
+          "ordera_musl": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
+            "attributes": {
+              "path": "libs/ordera_musl",
+              "data": [],
+              "lib_name": "ordera",
+              "libs": [],
+              "pkgconfig": [],
+              "toolchain": "musl",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl"
+              ]
+            }
+          },
+          "ordera": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_alias_repo",
+            "attributes": {
+              "lib_name": "ordera",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl"
+              ]
+            }
+          },
+          "orderb_default": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
+            "attributes": {
+              "path": "libs/orderb_default",
+              "data": [],
+              "lib_name": "orderb",
+              "libs": [],
+              "pkgconfig": [],
+              "toolchain": "default",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl"
+              ]
+            }
+          },
+          "orderb_clang": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
+            "attributes": {
+              "path": "libs/orderb_clang",
+              "data": [],
+              "lib_name": "orderb",
+              "libs": [],
+              "pkgconfig": [],
+              "toolchain": "clang",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl"
+              ]
+            }
+          },
+          "orderb_musl": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
+            "attributes": {
+              "path": "libs/orderb_musl",
+              "data": [],
+              "lib_name": "orderb",
+              "libs": [],
+              "pkgconfig": [],
+              "toolchain": "musl",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl"
+              ]
+            }
+          },
+          "orderb": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_alias_repo",
+            "attributes": {
+              "lib_name": "orderb",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl"
+              ]
+            }
+          },
+          "cmakeonly_default": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
+            "attributes": {
+              "path": "libs/cmakeonly_default",
+              "data": [],
+              "lib_name": "cmakeonly",
+              "libs": [],
+              "pkgconfig": [],
+              "toolchain": "default",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl"
+              ]
+            }
+          },
+          "cmakeonly_clang": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
+            "attributes": {
+              "path": "libs/cmakeonly_clang",
+              "data": [],
+              "lib_name": "cmakeonly",
+              "libs": [],
+              "pkgconfig": [],
+              "toolchain": "clang",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl"
+              ]
+            }
+          },
+          "cmakeonly_musl": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
+            "attributes": {
+              "path": "libs/cmakeonly_musl",
+              "data": [],
+              "lib_name": "cmakeonly",
+              "libs": [],
+              "pkgconfig": [],
+              "toolchain": "musl",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl"
+              ]
+            }
+          },
+          "cmakeonly": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_alias_repo",
+            "attributes": {
+              "lib_name": "cmakeonly",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl"
+              ]
+            }
+          },
+          "hookn_default": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
+            "attributes": {
+              "path": "libs/hookn_default",
+              "data": [],
+              "lib_name": "hookn",
+              "libs": [],
+              "pkgconfig": [],
+              "toolchain": "default",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl"
+              ]
+            }
+          },
+          "hookn_clang": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
+            "attributes": {
+              "path": "libs/hookn_clang",
+              "data": [],
+              "lib_name": "hookn",
+              "libs": [],
+              "pkgconfig": [],
+              "toolchain": "clang",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl"
+              ]
+            }
+          },
+          "hookn_musl": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_repo",
+            "attributes": {
+              "path": "libs/hookn_musl",
+              "data": [],
+              "lib_name": "hookn",
+              "libs": [],
+              "pkgconfig": [],
+              "toolchain": "musl",
+              "toolchains": [
+                "default",
+                "clang",
+                "musl"
+              ]
+            }
+          },
+          "hookn": {
+            "repoRuleId": "@@flazel+//bazel:nix_cc.bzl%_nix_lib_alias_repo",
+            "attributes": {
+              "lib_name": "hookn",
               "toolchains": [
                 "default",
                 "clang",

@@ -154,11 +154,14 @@ let
   # so the relative entry still wins when present.
   rpathAttr = "\n    linkopts = [\"-Wl,-rpath,${libPkg}/lib\"],";
 
-  # BUILD file content for dynamic linking. Takes the rpath attribute so the header-only
-  # case can drop it without a second copy of the rule.
-  dynamicBuildContent = linkoptsAttr: ''
+  # BUILD file content for dynamic linking. linkopts: "rpath", or "none" where lib/ holds
+  # no shared object to point an rpath at. form: what fully_static_binary links in place
+  # of every linker input of the package, through nix_library: the static form
+  # ("archive"), a failure naming the package ("error"), or nothing ("none").
+  dynamicBuildContent = linkopts: form: ''
     load("@rules_cc//cc:cc_library.bzl", "cc_library")
     ${dataLoad}
+    load("@flazel//bazel/cc:static_form.bzl", "nix_library")
     load(":package_attrs.bzl", "DATA", "INCLUDES", "SHARED_LIB_PATTERNS")
 
     ${packageDecl}
@@ -166,7 +169,7 @@ let
     ${dataTarget}
 
     cc_library(
-        name = "${name}",
+        name = "${name}_dynamic",
         hdrs = ${hdrsGlob},
         # Which shared libraries to link. Written by the nix_cc repository rule, which
         # defaults to every TOP-LEVEL one: files under lib/<pkg>/ are runtime plugins /
@@ -174,8 +177,27 @@ let
         # not be added to DT_NEEDED. A consumer that names its libs gets only those, so a
         # package's unused siblings stop contributing DT_NEEDED entries and global symbols.
         srcs = glob(SHARED_LIB_PATTERNS, allow_empty = True),
-        includes = INCLUDES,${linkoptsAttr}
+        includes = INCLUDES,${pkgs.lib.optionalString (linkopts == "rpath") rpathAttr}
     )
+    nix_library(
+        name = "${name}",
+        dynamic = ":${name}_dynamic",${
+          {
+            none = "";
+            archive = "\n    static = \"${staticForm}\",";
+            error = "\n    static_error = ${builtins.toJSON noArchiveMessage},";
+          }
+          .${form}
+        }
+    )
+  '';
+
+  dynamicCase = linkopts: form: ''
+    ${linkopts}-${form})
+      cat > $out/${generatedBuild} <<'DYNEOF'
+    ${dynamicBuildContent linkopts form}
+    DYNEOF
+      ;;
   '';
 
   # Path (relative to $out) of the static form.
@@ -214,16 +236,23 @@ let
     for f in "${libPkg}"/lib/*.so "${libPkg}"/lib/*.so.* "${libPkg}"/lib/*.dylib; do
       [ -e "$f" ] && linkopts=rpath
     done
-    if [ $linkopts = rpath ]; then
-      cat > $out/${generatedBuild} <<'DYNEOF'
-    ${dynamicBuildContent rpathAttr}
-    DYNEOF
-    else
-      # No shared object: nothing to point an rpath at.
-      cat > $out/${generatedBuild} <<'DYNHEADERONLY'
-    ${dynamicBuildContent ""}
-    DYNHEADERONLY
-    fi
+    form=none
+    if [ -e "$out/${staticForm}" ]; then form=archive; elif [ -n "$shared" ]; then form=error; fi
+    case "$linkopts-$form" in
+    ${pkgs.lib.concatStrings (
+      pkgs.lib.mapCartesianProduct ({ linkopts, form }: dynamicCase linkopts form) {
+        linkopts = [
+          "none"
+          "rpath"
+        ];
+        form = [
+          "none"
+          "archive"
+          "error"
+        ];
+      }
+    )}
+    esac
   '';
 
   # A static repo's BUILD: the static form as one cc_import; a closure with shared

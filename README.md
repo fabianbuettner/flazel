@@ -918,14 +918,13 @@ default, is the setup above. `"pie"` and `"pde"` are for projects that build no
 shared libraries: no source compiles PIC, and on ELF every C and C++ compile and
 executable link passes `-fPIE` and `-pie`, or `-fno-pie` and `-no-pie`, whatever
 the compiler defaults to, exec tools included (which `--features` does not reach
-and `--host_features` does). On ELF only `static = true` links statically:
-flazel passes `-static`, or `-static-pie` under `"pie"`, also when
-`target.linkFlags` replaces its own link flags, and a runtime with absolute
-relocations makes that link fail loudly. Analysis refuses a driver `-static`,
-`--static` or `-static-pie` in `target.linkFlags` under every model;
-it cannot see one passed through `linkopts` or `fully_static_link`, which on a
-dynamic toolchain overrides `"pie"` into a static non-PIE executable under
-either driver and, with GCC on a static toolchain, breaks `-static-pie`. Bare
+and `--host_features` does). On ELF only `static = true` and
+[`fully_static_link`](#fully-static-executables) link statically: flazel passes
+`-static`, or `-static-pie` under `"pie"`, `static = true` also when
+`target.linkFlags` replaces its own link flags, and a runtime or archive with
+absolute relocations makes that link fail loudly. Analysis refuses a driver
+`-static`, `--static` or `-static-pie` in `target.linkFlags` under every model;
+it cannot see one passed through `linkopts`. Bare
 metal refuses `"pie"`: no startup code would relocate the executable. Under both
 models, as a rule on every target, flazel refuses shared libraries: both
 shared-library link actions, `c++-link-dynamic-library` being the one
@@ -1023,9 +1022,9 @@ Bazel never passes, are not checked).
 | `warnings` | `-Wall -Wextra` | |
 | `warnings_pedantic` | adds `-Wpedantic -Wconversion` and more | full list in `lib/cc/cc_toolchain_config.bzl`; C gets only the ones C has |
 | `treat_warnings_as_errors` | `-Werror` | |
-| `asan` | `-fsanitize=address -fno-omit-frame-pointer` | `provides=["sanitizer"]` |
+| `asan` | `-fsanitize=address -fno-omit-frame-pointer` | `provides=["sanitizer"]`; conflicts with `fully_static_link` |
 | `ubsan` | `-fsanitize=undefined` | layers with asan or tsan |
-| `tsan` | `-fsanitize=thread` | `provides=["sanitizer"]` |
+| `tsan` | `-fsanitize=thread` | `provides=["sanitizer"]`; conflicts with `fully_static_link` |
 | `float_cast_overflow` | `-fsanitize=float-cast-overflow` | layers with all three |
 | `lto` | `-flto=thin` / `-flto=auto` | |
 | `hidden_visibility` | `-fvisibility=hidden` | |
@@ -1034,6 +1033,7 @@ Bazel never passes, are not checked).
 | `layering_check` | `-fmodules-strict-decluse` and module maps | Clang only, see [Header checks](#header-checks) |
 | `parse_headers` | `-xc++-header -fsyntax-only` per header | Clang or GCC 15+, see [Header checks](#header-checks) |
 | `parse_headers_as_c` | `-xc-header` instead | per target, with `parse_headers` |
+| `fully_static_link` | `-static`, or `-static-pie` under `"pie"` | see [Fully static executables](#fully-static-executables) |
 
 `freestanding` is the compile-side counterpart to bare metal's `-nostdlib` link
 posture (`libc = null`): set `target.freestanding = true`. A no-libc build also
@@ -1053,6 +1053,51 @@ runtime; it is the check GCC's `-fsanitize=undefined` leaves out (clang's includ
 it), and like `ubsan` it does not recover. On clang every sanitizer link adds
 `-fsanitize-link-c++-runtime`, since its C driver otherwise leaves out ASan's
 `operator new` and `delete`.
+
+### Fully static executables
+
+On a dynamic Linux toolchain, `fully_static_link` links an executable with no dynamic
+dependency at all, against glibc's archives and the static libstdc++: `-static`, or
+`-static-pie` under `relocationModel = "pie"`, without the dynamic linker, rpaths or `-pie`,
+which would make a static-pie crash at startup. Every other target of the same build stays
+dynamic. On a static toolchain, Windows and bare metal it adds nothing. It fails analysis
+together with `asan` or `tsan`, whose runtimes do not link statically, on Mach-O, where
+executables are dynamic, where `target.linkFlags` replaces flazel's link flags, and where
+the toolchain's libc has no static archives (`libc_has_no_static_archives`).
+
+As an attribute, `features = ["fully_static_link"]`, it serves a closure of sources only: a
+nixpkgs library in the closure is a shared object, and the link fails with `attempted static
+link of dynamic object`. `fully_static_binary` links a closure holding nixpkgs libraries:
+
+```starlark
+load("@flazel//bazel/cc:fully_static.bzl", "fully_static_binary")
+
+cc_library(
+    name = "tool_main",  # holds main()
+    srcs = ["main.cc"],
+    deps = ["@libclang", "@llvm"],
+)
+
+fully_static_binary(
+    name = "tool",
+    deps = [":tool_main"],
+)
+```
+
+It compiles nothing: `deps` are the objects every other target links, built once in the one
+configuration, and `main` lives in one of them. Each nixpkgs library's linker inputs are
+replaced by its static form, and every archive that is not `alwayslink`, the consumer's and
+the static forms, links from one trailing GROUP, so the linker needs no order among them:
+nothing says that libclang needs llvm, or that a nixpkgs library calls back into a consumer
+library. A package whose closure ships shared objects but no archive fails analysis, naming
+the package; an archive that is not position-independent fails a `-static-pie` link.
+nixpkgs archives are never whole-archived, so a library that relies on static initializers
+to register itself loses the members nothing references. Under `asan` or `tsan` the target
+links dynamic and instrumented, as
+`cc_binary` would, so `bazel test --features=asan //...` still builds and runs the tests that
+take it as data; `--features` does not reach the exec configuration, where a tool stays
+static. Under `ubsan` it links static. Its one default output is the executable, for
+`bazel run` and for an `attr.label(executable = True, allow_single_file = True)`.
 
 ### Usage
 
