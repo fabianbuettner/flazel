@@ -22,6 +22,10 @@
   pkg,
   static ? false,
   getTransitiveDeps ? (import ../core/utils.nix pkgs),
+  # { cc; readelf; }: lib/ holds stubs of the package's shared libraries, built by cc, and
+  # executables carry no runpath to them (toolchain.nix, zigLinkStub). null: lib/ is the
+  # package's own.
+  linkStub ? null,
 }:
 let
   inherit (import ../core/constants.nix) generatedBuild;
@@ -220,23 +224,75 @@ let
     fi
   '';
 
-  # The package's library directory as lib/, every toolchain.
-  linkLibDir = ''
-    if [ -d "${libPkg}/lib" ]; then
-      ln -s "${libPkg}/lib" $out/lib
-    else
-      mkdir -p $out/lib
-    fi
+  # Stubs of lib/'s shared libraries (README, Zig). A symbol only under a non-default version
+  # is left out, since a new link cannot bind one.
+  linkStubs = pkgs.runCommand "flazel-link-stubs-${name}" { } ''
+    mkdir -p $out
+    declare -A stubbed
+    for f in "${libPkg}"/lib/*.so "${libPkg}"/lib/*.so.*; do
+      [ -e "$f" ] || continue
+      real=$(readlink -f "$f")
+      realname=$(basename "$real")
+      if [ -z "''${stubbed[$realname]:-}" ]; then
+        soname=$(${linkStub.readelf} -dW "$real" | sed -n 's/.*(SONAME).*\[\(.*\)\]/\1/p')
+        # A link records the soname, or without one the path it was given.
+        soname=''${soname:-$realname}
+        ${linkStub.readelf} --dyn-syms -W "$real" | awk -v lib="$real" -v map=stub.map '
+          $1 ~ /^[0-9]+:$/ && $7 != "UND" && NF >= 8 {
+            sym = $8; version = ""
+            if (index(sym, "@@")) { version = substr(sym, index(sym, "@@") + 2); sym = substr(sym, 1, index(sym, "@@") - 1) }
+            else if (index(sym, "@")) next
+            if ($7 == "ABS" && sym == version) next
+            if ($4 == "TLS") { print "flazel: " lib " exports " sym ", a thread-local symbol a link stub cannot reproduce" > "/dev/stderr"; exit 1 }
+            weak = ($5 == "WEAK") ? " __attribute__((weak))" : ""
+            if ($4 == "FUNC" || $4 == "IFUNC") {
+              n++; printf "void s%d(void) __asm__(\"%s\")%s;\nvoid s%d(void) { __builtin_trap(); }\n", n, sym, weak, n
+            } else if ($4 == "OBJECT") {
+              n++; size = ($3 ~ /^0x/) ? strtonum($3) : $3 + 0; if (size < 1) size = 1
+              printf "char s%d[%d] __asm__(\"%s\")%s;\nchar s%d[%d];\n", n, size, sym, weak, n, size
+            } else next
+            if (version != "") {
+              if (!(version in members)) order[++versions] = version
+              members[version] = members[version] " " sym ";"
+            }
+          }
+          END {
+            for (i = 1; i <= versions; i++) printf "%s {\n  global:%s\n};\n", order[i], members[order[i]] > map
+          }' > stub.c
+        version_script=()
+        [ -s stub.map ] && version_script=(-Wl,--version-script=stub.map)
+        ${linkStub.cc} -shared -fPIC -nostdlib -Wl,-soname,"$soname" "''${version_script[@]}" -o "$out/$realname" stub.c
+        rm -f stub.map
+        stubbed[$realname]=1
+      fi
+      [ "$(basename "$f")" = "$realname" ] || ln -s "$realname" "$out/$(basename "$f")"
+    done
   '';
+
+  # The package's library directory as lib/, every toolchain; under linkStub, its stubs.
+  linkLibDir =
+    if linkStub != null then
+      "ln -s ${linkStubs} $out/lib"
+    else
+      ''
+        if [ -d "${libPkg}/lib" ]; then
+          ln -s "${libPkg}/lib" $out/lib
+        else
+          mkdir -p $out/lib
+        fi
+      '';
 
   # Build-time on purpose: builtins.pathExists on a store path realises it (import from
   # derivation).
   generateDynamicBuild = ''
     linkopts=none
-    for f in "${libPkg}"/lib/*.so "${libPkg}"/lib/*.so.* "${libPkg}"/lib/*.dylib; do
-      [ -e "$f" ] && linkopts=rpath
-    done
-    form=none
+    ${
+      pkgs.lib.optionalString (linkStub == null) ''
+        for f in "${libPkg}"/lib/*.so "${libPkg}"/lib/*.so.* "${libPkg}"/lib/*.dylib; do
+          [ -e "$f" ] && linkopts=rpath
+        done
+      ''
+    }form=none
     if [ -e "$out/${staticForm}" ]; then form=archive; elif [ -n "$shared" ]; then form=error; fi
     case "$linkopts-$form" in
     ${pkgs.lib.concatStrings (

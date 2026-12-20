@@ -766,6 +766,131 @@
         };
         clangCfg = flazel.lib.cc.mkConfig clangArgs;
 
+        zigAt =
+          libcVersion:
+          flazel.lib.cc.mkConfig {
+            inherit pkgs;
+            compiler = "zig";
+            zig = pkgs.zig;
+            llvmBintools = pkgs.llvmPackages_21.bintools-unwrapped;
+            relocationModel = "pie";
+            target = {
+              triple = "x86_64-unknown-linux-gnu";
+              inherit libcVersion;
+            };
+            nixpkgsLibs.zlib = pkgs.zlib;
+          };
+
+        # zig at a glibc floor: a C++23 binary linking a nixpkgs library has the FHS
+        # interpreter, no runpath, libc++ linked in, imports nothing newer than the floor,
+        # and runs on this glibc with the library beside it. zigGlibc238Check binds what this
+        # floor cannot, so a floor that never reached the target fails one of them.
+        zigCheck = mkShellCheck {
+          name = "zig";
+          variant = variants.default;
+          shell.toolchains.default = zigAt "2.28";
+          script = ''
+            # build <stem> <bazel args>: a link that missed the seed says so.
+            build() {
+              local stem=$1
+              shift
+              bazel build "$@" 2>$TMPDIR/$stem.err || { cat $TMPDIR/$stem.err >&2; fail "could not build $*"; return 1; }
+              if grep -q 'zigRuntimeSeed lacks' $TMPDIR/$stem.err; then fail "$stem: $(grep -m1 'zigRuntimeSeed lacks' $TMPDIR/$stem.err)"; fi
+            }
+            build target //zig:target
+            target=$(cat bazel-bin/zig/target.txt)
+            echo "target: $target"
+            [[ $target == *-gnu.2.28 ]] || fail "the floor toolchain's target $target does not end in .2.28"
+            # Default flags: fastbuild would strip, which the toolchain never does.
+            build fastbuild //zig:floor
+            bin=bazel-bin/zig/floor
+            nm $bin | grep -q ' T main$' || fail "a fastbuild link stripped the symbol table of $bin"
+            ubsan=$(nm $bin | grep -c __ubsan_handle_ || true)
+            echo "fastbuild __ubsan_handle_ references: $ubsan"
+            [ "$ubsan" = 0 ] || fail "a fastbuild binary is instrumented with UBSan"
+            if nm -D $bin | grep -q 'hypot@GLIBC_2.35'; then fail "the 2.28 floor binds hypot@GLIBC_2.35"; fi
+            interp=$(readelf -lW $bin | sed -n 's/.*\[Requesting program interpreter: \(.*\)\]/\1/p')
+            echo "interpreter: $interp"
+            [ "$interp" = /lib64/ld-linux-x86-64.so.2 ] || fail "the interpreter is $interp"
+            dyn=$(readelf -dW $bin)
+            if grep -qE 'RUNPATH|RPATH' <<<"$dyn"; then fail "$bin has a runpath"; fi
+            needed=$(grep -o 'NEEDED.*' <<<"$dyn" | grep -o '\[.*\]' | tr -d '[]' | sort | tr '\n' ' ')
+            echo "NEEDED: $needed"
+            for lib in $needed; do
+              case $lib in
+                libc.so.6 | libm.so.6 | libpthread.so.0 | libdl.so.2 | librt.so.1 | ld-linux-x86-64.so.2 | libz.so.1) ;;
+                *) fail "$bin needs $lib" ;;
+              esac
+            done
+            [[ " $needed " == *" libz.so.1 "* ]] || fail "$bin does not need libz.so.1"
+            versions=$(readelf -VW $bin | grep -oE '(GLIBC|GLIBCXX|CXXABI)_[0-9.]+' | sort -uV | tr '\n' ' ')
+            echo "versions: $versions"
+            if grep -qE 'GLIBCXX|CXXABI' <<<"$versions"; then fail "$bin imports libstdc++"; fi
+            newest=$(grep -oE 'GLIBC_[0-9.]+' <<<"$versions" | sed 's/GLIBC_//' | sort -V | tail -1)
+            [ -n "$newest" ] || fail "$bin imports no versioned glibc symbol, so the check read nothing"
+            [ "$(printf '%s\n' "$newest" 2.28 | sort -V | tail -1)" = 2.28 ] || fail "$bin binds GLIBC_$newest, past the floor"
+            got=$(${pkgs.glibc}/lib/ld-linux-x86-64.so.2 --library-path ${pkgs.zlib}/lib $bin)
+            echo "floor printed: $got"
+            [ "$got" = "flazel zig ${pkgs.zlib.version} 5" ] || fail "floor printed $got"
+            # What a distributor owes for the runtimes every executable links in.
+            bazel build @local_config_cc_default_deps//:runtime_licenses || fail "no runtime_licenses"
+            for runtime in libcxx libcxxabi libunwind zig; do
+              grep -q . "$(bazel info output_base)/external/flazel++nix_cc+local_config_cc_default_deps/licenses/$runtime.txt" ||
+                fail "no licence for $runtime"
+            done
+            echo "runtime licences: present"
+            # The miss report reaches through Bazel: an -Os link builds what the seed lacks.
+            bazel build --linkopt=-Os //zig:floor 2>$TMPDIR/os.err || { cat $TMPDIR/os.err >&2; fail "could not link with -Os"; }
+            grep -q 'zigRuntimeSeed lacks' $TMPDIR/os.err || { tail -40 $TMPDIR/os.err >&2; fail "an -Os link reported no seed miss, so the miss checks read nothing"; }
+            # An oversized link output keeps its tail, where lld's lines are.
+            if bazel build --linkopt=-Os //zig:undefined 2>$TMPDIR/undefined.err; then fail "a link with an undefined symbol succeeded"; fi
+            for line in 'zigRuntimeSeed lacks' 'flazel: zig printed' 'ld.lld: error: undefined symbol: flazel_undefined'; do
+              grep -q "$line" $TMPDIR/undefined.err || { tail -40 $TMPDIR/undefined.err >&2; fail "a failing -Os link did not show '$line'"; }
+            done
+            # A ubsan link misses the seed by design (README), and its output passes through whole.
+            bazel build --features=ubsan --linkopt=-Wl,-e,flazel_nosuch //zig:floor 2>$TMPDIR/ubsan.err ||
+              { cat $TMPDIR/ubsan.err >&2; fail "could not build with ubsan"; }
+            for line in 'zigRuntimeSeed lacks' 'ld.lld: warning: cannot find entry symbol flazel_nosuch'; do
+              grep -q "$line" $TMPDIR/ubsan.err || { tail -40 $TMPDIR/ubsan.err >&2; fail "a ubsan link did not show '$line'"; }
+            done
+            if grep -q 'flazel: zig printed' $TMPDIR/ubsan.err; then fail "a ubsan link's output was cut to its tail"; fi
+            ubsan=$(nm bazel-bin/zig/floor | grep -c __ubsan_handle_ || true)
+            echo "ubsan feature __ubsan_handle_ references: $ubsan"
+            [ "$ubsan" -gt 0 ] || fail "the ubsan feature instruments nothing"
+            build dbg -c dbg //zig:floor
+            bin=bazel-bin/zig/floor
+            # Under split DWARF the binary holds main.cc's skeleton unit, naming its .dwo.
+            units=$(readelf --debug-dump=info $bin 2>/dev/null | grep -cE 'DW_AT_[A-Za-z_]*name.*main\.(cc|dwo)' || true)
+            echo "dbg units naming main.cc: $units"
+            if [ "$units" = 0 ]; then
+              readelf --debug-dump=info $bin 2>/dev/null | grep -E 'dwo|main' | head -20 >&2 || true
+              fail "the dbg binary's debug info has no unit for main.cc"
+            fi
+            # A -g after the toolchain's -g0, as gcc and clang read it.
+            build opt-g -c opt --copt=-g //zig:floor
+            units=$(readelf --debug-dump=info bazel-bin/zig/floor 2>/dev/null | grep -cE 'DW_AT_[A-Za-z_]*name.*main\.(cc|dwo)' || true)
+            echo "opt --copt=-g units naming main.cc: $units"
+            [ "$units" -gt 0 ] || fail "-c opt --copt=-g leaves main.cc without debug info"
+          '';
+        };
+
+        # A later floor: hypot has a GLIBC_2.35 version there, which zig's default glibc and
+        # the 2.28 floor do not bind.
+        zigGlibc238Check = mkShellCheck {
+          name = "zig-glibc-2.38";
+          variant = variants.default;
+          shell.toolchains.default = zigAt "2.38";
+          script = ''
+            bazel build //zig:floor //zig:target 2>$TMPDIR/build.err || { cat $TMPDIR/build.err >&2; fail "could not build //zig:floor"; }
+            target=$(cat bazel-bin/zig/target.txt)
+            echo "target: $target"
+            [[ $target == *-gnu.2.38 ]] || fail "the toolchain's target $target does not end in .2.38"
+            hypot=$(nm -D bazel-bin/zig/floor | grep -o 'hypot@GLIBC_[0-9.]*' || true)
+            echo "2.38 floor: $hypot"
+            [ "$hypot" = hypot@GLIBC_2.35 ] || fail "the 2.38 floor binds ''${hypot:-no hypot}, not hypot@GLIBC_2.35"
+          '';
+        };
+
         # A linker that, unlike bfd, accepts --start-lib.
         moldCfg = flazel.lib.cc.mkConfig {
           inherit pkgs;
@@ -3857,6 +3982,8 @@
           gnu-source = gnuSource;
           gnu-source-mingw64 = gnuSourceMingw64;
           gnu-source-mingw32 = gnuSourceMingw32;
+          zig = zigCheck;
+          zig-glibc-2_38 = zigGlibc238Check;
           stack-flags = stackFlags;
           stack-flags-mingw64 = stackFlagsMingw64;
           stack-flags-mingw32 = stackFlagsMingw32;

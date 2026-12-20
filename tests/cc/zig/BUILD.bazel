@@ -1,0 +1,20 @@
+load("@rules_cc//cc:defs.bzl", "cc_binary")
+load(":target_name.bzl", "target_name")
+
+# C++23 on libc++, a libm function glibc versions per release, and a nixpkgs shared
+# library, for the zig toolchain at a glibc floor (flake.nix: zig).
+cc_binary(
+    name = "floor",
+    srcs = ["main.cc"],
+    deps = ["@zlib"],
+)
+
+# The target the selected toolchain declares, whose glibc version the floor check reads.
+target_name(name = "target")
+
+# A link that fails, whose lld error the zig check reads through Bazel.
+cc_binary(
+    name = "undefined",
+    srcs = ["undefined.cc"],
+    tags = ["manual"],
+)

@@ -52,8 +52,11 @@ _CXX_ACTIONS = [
 _CXX_CODEGEN_ACTIONS = [a for a in _CXX_ACTIONS if a != ACTION_NAMES.cpp_header_parsing]
 
 # The C++ actions, header parsing included unless it parses C
-# (parse_headers_as_c); every C++-only flag goes through this.
+# (parse_headers_as_c); every C++-only flag goes through this. A flag_group takes no
+# empty list (zig's C++ include directories are its own).
 def _cxx_flag_sets(flags):
+    if not flags:
+        return []
     return [
         flag_set(
             actions = _CXX_CODEGEN_ACTIONS,
@@ -103,8 +106,9 @@ def _whole_archive(flag):
 # Replaces Bazel's legacy libraries_to_link, which wraps object file groups
 # (generated sources) in --start-lib/--end-lib: ld.bfd rejects that, and other
 # linkers drop the objects from a shared library. This toolchain declares no
-# supports_start_end_lib, so groups link as plain objects.
-def _libraries_to_link_feature():
+# supports_start_end_lib, so groups link as plain objects. A driver without -l:<file>
+# (zig) takes a versioned library by its path; its DT_NEEDED entry is still the soname.
+def _libraries_to_link_feature(versioned_by_path):
     return feature(
         name = "libraries_to_link",
         flag_sets = [flag_set(
@@ -127,7 +131,10 @@ def _libraries_to_link_feature():
                         _link_input("interface_library", "%{libraries_to_link.name}"),
                         _link_input("static_library", "%{libraries_to_link.name}"),
                         _link_input("dynamic_library", "-l%{libraries_to_link.name}"),
-                        _link_input("versioned_dynamic_library", "-l:%{libraries_to_link.name}"),
+                        _link_input(
+                            "versioned_dynamic_library",
+                            "%{libraries_to_link.path}" if versioned_by_path else "-l:%{libraries_to_link.name}",
+                        ),
                         _whole_archive("-Wl,-no-whole-archive"),
                     ],
                 ),
@@ -503,9 +510,9 @@ def _embed_dir_features(supported):
 
 # Every toolchain defines every sanitizer, since Bazel ignores a request for an undefined
 # feature: where toolchain.nix's probe did not link the runtime, a request fails analysis.
-# Clang links with its C driver, which leaves out the C++ runtime unasked.
 def _sanitizer_features(ctx):
-    link_flags = ["-fsanitize-link-c++-runtime"] if ctx.attr.is_clang else []
+    # A driver that builds the runtimes at the link (zig) links the sanitizer's C++ runtime itself.
+    link_flags = ["-fsanitize-link-c++-runtime"] if ctx.attr.is_clang and not ctx.attr.runtimes_built_at_link else []
     sanitizers = {
         "asan": (ctx.attr.supports_asan, _sanitizer_feature(
             "asan",
@@ -565,6 +572,26 @@ def _sanitizer_feature(name, compile_flags, link_flags, provides):
         ],
     )
 
+# A link that builds the runtimes it links (zig's libc++, libunwind and compiler-rt) builds
+# them at the optimization level it is given, unoptimized without one.
+def _runtime_optimization(ctx, flag):
+    if not ctx.attr.runtimes_built_at_link:
+        return []
+    return [flag_set(
+        actions = _LINK_ACTIONS,
+        flag_groups = [flag_group(flags = [flag])],
+    )]
+
+# The name of Bazel's legacy feature that gives executables a runpath to their shared
+# libraries; defined here without flags, it keeps the legacy one out.
+def _no_runpath_features(no_runpath):
+    return [feature(name = "runtime_library_search_directories")] if no_runpath else []
+
+# Likewise for the legacy feature that passes -Wl,-S, which zig's lld reads as dropping the
+# whole symbol table and which keys the runtimes a link builds afresh.
+def _no_link_strip_features(no_link_strip):
+    return [feature(name = "strip_debug_symbols")] if no_link_strip else []
+
 # @DEPS@ in flags is the deps repo's execroot path, known only here under
 # bzlmod.
 def _with_deps_root(ctx, flags):
@@ -587,7 +614,7 @@ def _impl(ctx):
     # libc headers' GNU declarations via -U__STRICT_ANSI__, the GNU keywords an ISO dialect turns off via -fasm; ISO semantics stay.
     c_flags = ["-std=" + ctx.attr.c_standard, "-U__STRICT_ANSI__", "-fasm"]
     features = [
-        _libraries_to_link_feature(),
+        _libraries_to_link_feature(ctx.attr.versioned_libraries_by_path),
         feature(
             # Headers of external repositories (every nixpkgs library) are system
             # headers, on every Bazel version: Bazel 9's cc_library passes its
@@ -613,6 +640,19 @@ def _impl(ctx):
                 # Bazel adds "-iquote ." only for the main repository.
                 flag_groups = [flag_group(flags = ["-iquote", "."] + _with_deps_root(ctx, ctx.attr.compile_isystem_flags))],
             )],
+        ),
+        feature(
+            # Ahead of the sanitizer features, whose flags then win.
+            name = "driver_defaults",
+            enabled = True,
+            flag_sets = ([flag_set(
+                actions = _COMPILE_ACTIONS + _LINK_ACTIONS,
+                flag_groups = [flag_group(flags = ctx.attr.driver_default_flags)],
+            )] if ctx.attr.driver_default_flags else []) + ([flag_set(
+                actions = _COMPILE_ACTIONS + _LINK_ACTIONS,
+                flag_groups = [flag_group(flags = ctx.attr.driver_nondebug_flags)],
+                with_features = [with_feature_set(not_features = ["dbg"])],
+            )] if ctx.attr.driver_nondebug_flags else []),
         ),
         feature(
             # -ffreestanding asserts a freestanding environment (no hosted libc
@@ -653,21 +693,21 @@ def _impl(ctx):
             flag_sets = [flag_set(
                 actions = _LINK_ACTIONS,
                 flag_groups = [flag_group(flags = _with_deps_root(ctx, ctx.attr.link_flags))],
-            )],
+            )] if ctx.attr.link_flags else [],
         ),
         feature(
             name = "opt",
             flag_sets = [flag_set(
                 actions = _SOURCE_ACTIONS,
                 flag_groups = [flag_group(flags = ["-O2", "-DNDEBUG"])],
-            )],
+            )] + _runtime_optimization(ctx, "-O2"),
         ),
         feature(
             name = "dbg",
             flag_sets = [flag_set(
                 actions = _SOURCE_ACTIONS,
                 flag_groups = [flag_group(flags = ["-g", "-O0"])],
-            )],
+            )] + _runtime_optimization(ctx, "-O0"),
         ),
         feature(
             name = "warnings",
@@ -814,7 +854,7 @@ def _impl(ctx):
                 with_features = [with_feature_set(features = ["dbg"])],
             )],
         ),
-    ] + (_windows_features() if targets_windows else []) + relocation_features + _static_link_features(elf, ctx.attr.links_statically, ctx.attr.relocation_model) + _dynamic_link_flags_features(ctx) + _fully_static_link_features(ctx, elf) + (_elf_features(ctx.attr.loads_shared_objects) if elf else []) + (_clang_features() if ctx.attr.is_clang else []) + (_mingw_gcc_features(ctx.attr.target_cpu) if ctx.attr.compiler == "mingw-gcc" else []) + parse_headers_features + _embed_dir_features(ctx.attr.supports_embed_dir) + _sanitizer_features(ctx) + [_user_link_flags_feature()] + _default_link_libs_features(ctx)
+    ] + (_windows_features() if targets_windows else []) + relocation_features + _static_link_features(elf, ctx.attr.links_statically, ctx.attr.relocation_model) + _dynamic_link_flags_features(ctx) + _fully_static_link_features(ctx, elf) + (_elf_features(ctx.attr.loads_shared_objects) if elf else []) + (_clang_features() if ctx.attr.is_clang else []) + (_mingw_gcc_features(ctx.attr.target_cpu) if ctx.attr.compiler == "mingw-gcc" else []) + parse_headers_features + _embed_dir_features(ctx.attr.supports_embed_dir) + _sanitizer_features(ctx) + _no_runpath_features(ctx.attr.no_runpath) + _no_link_strip_features(ctx.attr.no_link_strip) + [_user_link_flags_feature()] + _default_link_libs_features(ctx)
 
     return cc_common.create_cc_toolchain_config_info(
         ctx = ctx,
@@ -860,6 +900,12 @@ cc_toolchain_config = rule(
         # The rpath and interpreter flags only a dynamic executable may carry.
         "dynamic_link_flags": attr.string_list(mandatory = True),
         "freestanding": attr.bool(mandatory = True),
+        # The zig kind's attributes (toolchain.nix, zigBuildAttrs) default to every other
+        # kind's value, so only a zig toolchain's BUILD names them.
+        # Flags that undo a compiler driver's defaults gcc and clang lack, on every compile and link.
+        "driver_default_flags": attr.string_list(),
+        # As driver_default_flags, outside the dbg compilation mode.
+        "driver_nondebug_flags": attr.string_list(),
         "is_clang": attr.bool(mandatory = True),
         # glibc's archive directory under @DEPS@, or empty where libc has none.
         "libc_static": attr.string(mandatory = True),
@@ -870,11 +916,18 @@ cc_toolchain_config = rule(
         "link_libs": attr.string_list(mandatory = True),
         # Whether the target OS loads shared objects; bare metal does not.
         "loads_shared_objects": attr.bool(mandatory = True),
+        # Whether executables carry no runpath: their shared libraries resolve by soname on
+        # the system they run on.
+        "no_runpath": attr.bool(),
+        # Whether links never strip, whatever --strip asks.
+        "no_link_strip": attr.bool(),
         "lto_flag": attr.string(mandatory = True),
         # What the linker writes: pe is Windows.
         "object_format": attr.string(mandatory = True, values = ["elf", "macho", "pe"]),
         # Appended to the header-parse action's own flags.
         "parse_headers_flags": attr.string_list(mandatory = True),
+        # Whether a link builds the runtimes it links, and so takes the mode's -O.
+        "runtimes_built_at_link": attr.bool(),
         "target_cpu": attr.string(mandatory = True),
         "target_libc": attr.string(mandatory = True),
         "target_system_name": attr.string(mandatory = True),
@@ -885,6 +938,8 @@ cc_toolchain_config = rule(
         "supports_asan": attr.bool(mandatory = True),
         "supports_tsan": attr.bool(mandatory = True),
         "supports_ubsan": attr.bool(mandatory = True),
+        # Whether a versioned shared library links by its path rather than -l:<file>.
+        "versioned_libraries_by_path": attr.bool(),
         # mkConfig's relocationModel.
         "relocation_model": attr.string(mandatory = True, values = ["pde", "pic", "pie"]),
         # Whether executables link statically; toolchain.nix leaves "pie"'s -static out.

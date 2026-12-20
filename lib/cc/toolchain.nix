@@ -55,6 +55,21 @@
 #   };
 # Windows binaries link the C and C++ runtimes statically.
 #
+# Usage (zig, for a glibc floor):
+#   cfg = flazel.lib.cc.mkConfig {
+#     inherit pkgs;
+#     toolchainName = "dist";
+#     compiler = "zig";
+#     zig = pkgs.zig;
+#     llvmBintools = <bintools of zig's LLVM major>;
+#     target = {
+#       triple = "x86_64-unknown-linux-gnu";
+#       libcVersion = "2.28";  # the oldest glibc the binaries run on
+#     };
+#   };
+# Executables link libc++ statically, need nothing from glibc newer than libcVersion,
+# have the FHS interpreter and no runpath (README.md, "Zig").
+#
 # A no-libc build also wants the libc-dependent hardening off:
 #   --features=-stack_protector_strong (and avoid -c opt, whose fortify_source
 #   pulls libc __*_chk symbols). They emit calls a freestanding link cannot resolve.
@@ -64,15 +79,17 @@
   # Name for this toolchain (used in Bazel repo names: local_config_cc_<name>)
   toolchainName ? "default",
   static ? false,
-  # Compiler selection: "gcc" (default) or "clang"
+  # Compiler selection: "gcc" (default), "clang" or "zig"
   compiler ? "gcc",
   # GCC package to use (caller provides appropriate version for target)
   # Also used by Clang toolchains for libstdc++ headers
   gcc ? null,
   # Clang package to use (only when compiler = "clang")
   clang ? null,
-  # LLVM bintools package (only when compiler = "clang", auto-derived if not provided)
+  # LLVM bintools package (compiler = "clang": auto-derived if not provided; "zig": required)
   llvmBintools ? null,
+  # zig package (only when compiler = "zig")
+  zig ? null,
   # Linker selection: "bfd" (default for gcc), "lld" (default for clang), "gold", "mold"
   # When null, auto-selects based on compiler
   linker ? null,
@@ -95,8 +112,17 @@ let
 
   # Compiler mode
   isClang = compiler == "clang";
+  isZig = compiler == "zig";
+  # zig cc is clang: it takes clang's flags and reads module maps.
+  clangFamily = isClang || isZig;
   # What Bazel's compiler flag reports, named as rules_cc's //cc/compiler does.
-  compilerIdentity = if isWindows && !isClang then "mingw-gcc" else compiler;
+  compilerIdentity =
+    if isZig then
+      "clang"
+    else if isWindows && !isClang then
+      "mingw-gcc"
+    else
+      compiler;
 
   # Check if this is a bare metal target (no libc)
   isBaremetal = target ? libc && target.libc == null;
@@ -127,6 +153,8 @@ let
   effectiveLlvmBintools =
     if llvmBintools != null then
       llvmBintools
+    else if isZig then
+      throw "flazel: a zig toolchain needs llvmBintools, the bintools of the LLVM release its zig is built on (`zig cc --version` names it)"
     else
       pkgs."llvmPackages_${clangMajorVersion}".bintools-unwrapped
         or (throw "nixpkgs has no llvmPackages_${clangMajorVersion} (from clang ${clangUnwrapped.version}); pass llvmBintools explicitly to lib.cc.mkConfig");
@@ -135,7 +163,7 @@ let
   effectiveLinker =
     if linker != null then
       linker
-    else if isClang then
+    else if clangFamily then
       "lld"
     else
       "bfd";
@@ -217,13 +245,40 @@ let
   threads = effectiveTarget.threads or null;
   # Its headers, which libstdc++'s gthr-default.h includes.
   threadsDev = if threads != null then threads.dev or threads else null;
-  libc = effectiveTarget.libc or null;
+  # zig brings its own libc headers and links against stubs for the libc version it targets,
+  # so a zig toolchain reads no libc package.
+  libc = if isZig then null else effectiveTarget.libc or null;
   libcDev = if libc != null then libc.dev else null;
   libcName = effectiveTarget.libcName or (if libc == null then "none" else "unknown");
 
   # -ffreestanding (compile side). Opt-in and orthogonal to libc = null (link
   # side): bare metal typically wants both, but they are set independently.
   freestanding = effectiveTarget.freestanding or false;
+
+  effectiveZig = if zig != null then zig else pkgs.zig;
+  # zig's target, cpu-os-abi with the glibc version after the abi: the version is what
+  # every symbol the binaries import is bound against.
+  zigOs = { darwin = "macos"; }.${targetOs} or targetOs;
+  zigAbi = parsedTriple.abi.name;
+  zigTarget =
+    if effectiveTarget ? zigTarget then
+      effectiveTarget.zigTarget
+    else if effectiveTarget ? libcVersion && !pkgs.lib.hasPrefix "gnu" zigAbi then
+      throw "flazel: target.libcVersion is a glibc version, and ${targetTriple} is not a glibc target; name any other target's version in target.zigTarget"
+    else
+      "${targetCpu}-${zigOs}"
+      + pkgs.lib.optionalString (zigAbi != "unknown") "-${zigAbi}"
+      + pkgs.lib.optionalString (effectiveTarget ? libcVersion) ".${effectiveTarget.libcVersion}";
+  # A zig toolchain's own checks: one that cannot hold fails evaluation, naming it.
+  zigChecked =
+    if !isZig then
+      true
+    else if effectiveStatic then
+      throw "flazel: a zig toolchain links libc dynamically; static = true is for the gcc and clang toolchains"
+    else if isBaremetal || freestanding then
+      throw "flazel: a zig toolchain is hosted; bare metal is for the gcc and clang toolchains"
+    else
+      true;
 
   # Extract fortify-headers path from GCC wrapper's libc-cflags if it exists
   # The GCC wrapper injects -isystem paths that include fortify-headers
@@ -270,7 +325,10 @@ let
   # Link flags - can be overridden via target.linkFlags
   # Clang on NixOS uses GCC's libstdc++ by default, so link flags reference gcc-lib
   defaultLinkFlags =
-    if isWindows then
+    if isZig then
+      # zig finds its runtimes and libc stubs itself, and names the target's interpreter.
+      ""
+    else if isWindows then
       # Fully static: libgcc, libstdc++ and the thread runtime are linked in.
       # The compiler wrapper supplies its own binutils, so no -B here.
       ''
@@ -318,7 +376,10 @@ let
   # The runtime libraries, which follow a target's linkopts so that an archive named there
   # resolves against them.
   defaultLinkLibs =
-    if isBaremetal then
+    if isZig then
+      # zig c++, every action's driver, links libc++ and libm itself.
+      ""
+    else if isBaremetal then
       ''"-lgcc",''
     else if isWindows || effectiveStatic then
       libstdcxxLinkFlags
@@ -328,7 +389,7 @@ let
   # Only a dynamic executable may carry them: a static-pie with an rpath or an
   # interpreter links and then crashes at startup (cc_toolchain_config.bzl,
   # fully_static_link).
-  defaultDynamicLinkFlags = pkgs.lib.optionalString (!isWindows && !effectiveStatic) ''
+  defaultDynamicLinkFlags = pkgs.lib.optionalString (!isZig && !isWindows && !effectiveStatic) ''
     "-Wl,-rpath,${effectiveGcc.cc.lib or effectiveGcc.cc}/lib",
     "-Wl,-rpath,${effectiveGcc.cc}/lib",
     "-Wl,-rpath,${libc}/lib",
@@ -425,8 +486,18 @@ let
         ;
       static = effectiveStatic;
       inherit getTransitiveDeps;
+      linkStub = if isZig then zigLinkStub else null;
     }
   ) nixpkgsLibs;
+
+  # The real libraries may need a newer glibc than the target's, which lld refuses, so a zig
+  # link takes stubs of their interface (README, Zig).
+  zigLinkStub = {
+    cc = pkgs.lib.concatStringsSep " " (
+      [ "${ccToolchainBinaries}/bin/gcc" ] ++ zigDefaultFlags ++ zigNondebugFlags
+    );
+    readelf = "${effectiveLlvmBintools}/bin/llvm-readelf";
+  };
 
   # CC toolchain binaries
   # Cross-compilers use prefixed names (e.g., aarch64-unknown-linux-musl-gcc)
@@ -458,13 +529,18 @@ let
   # Header parsing passes -c, which clang reports unused under -fsyntax-only.
   # GCC reports `#pragma once` in the parsed header instead, which only GCC 15
   # can silence, so earlier GCC does not offer parse_headers at all.
-  supportsHeaderParsing = isClang || pkgs.lib.versionAtLeast gccVersion "15";
+  supportsHeaderParsing = clangFamily || pkgs.lib.versionAtLeast gccVersion "15";
   # --embed-dir came with #embed, in GCC 15 and clang 19; earlier ones reject it.
   supportsEmbedDir =
-    if isClang then
+    if isZig then
+      pkgs.lib.versionAtLeast effectiveLlvmBintools.version "19"
+    else if isClang then
       pkgs.lib.versionAtLeast clangUnwrapped.version "19"
     else
       pkgs.lib.versionAtLeast gccVersion "15";
+  # Clang's C driver leaves ASan's operator new and delete out unasked; zig links its own
+  # sanitizer runtimes.
+  sanitizerLinkFlags = pkgs.lib.optional isClang "-fsanitize-link-c++-runtime";
   # A sanitizer is supported where the toolchain's own link of a program needing
   # its runtime succeeds, for a cross toolchain as for a native one.
   sanitizerProbeFlags = {
@@ -484,7 +560,7 @@ let
     + pkgs.lib.optionalString (
       objectFormat == "elf" && effectiveStatic && checkedRelocationModel != "pie"
     ) " -static"
-    + pkgs.lib.optionalString isClang " -fsanitize-link-c++-runtime";
+    + pkgs.lib.concatMapStrings (flag: " ${flag}") sanitizerLinkFlags;
   sanitizerProbeSource = pkgs.writeText "sanitizer_probe.c" ''
     volatile int i = 1;
     volatile double d = 1.5;
@@ -500,9 +576,12 @@ let
     sys.stdout.write("\0".join(ast.literal_eval("[" + open(sys.argv[1]).read() + "\n]")))
   '';
   starlarkBool = b: if b then "True" else "False";
-  moduleMapAttr = pkgs.lib.optionalString isClang "\n    module_map = \":module.modulemap\",";
+  moduleMapAttr = pkgs.lib.optionalString clangFamily "\n    module_map = \":module.modulemap\",";
   parseHeadersFlags =
-    if isClang then [ "-Wno-unused-command-line-argument" ] else [ "-Wno-pragma-once-outside-header" ];
+    if clangFamily then
+      [ "-Wno-unused-command-line-argument" ]
+    else
+      [ "-Wno-pragma-once-outside-header" ];
 
   objectFormat = platform.objectFormat targetOs;
   checkedRelocationModel =
@@ -570,8 +649,105 @@ let
     exit 1
   '';
 
+  # One zig cache per invocation, since a shared one would be an input no action declares; a
+  # link starts from zigRuntimeSeed. A bare -g becomes -g2, which an earlier -g0 does not beat (README).
+  zigDriver =
+    name: args:
+    pkgs.writeShellScript "zig-${name}" ''
+      cache=$(${pkgs.coreutils}/bin/mktemp -d "''${TMPDIR:-/tmp}/flazel-zig.XXXXXXXX") || exit
+      trap '${pkgs.coreutils}/bin/rm -rf -- "$cache"' EXIT
+      links=${if name == "c++" then "1" else ""}
+      argv=()
+      for arg in "$@"; do
+        case $arg in -c | -E | -S | -fsyntax-only) links= ;; esac
+        ${pkgs.lib.optionalString (name == "c++") "[ \"$arg\" != -g ] || arg=-g2"}
+        argv+=("$arg")
+      done
+      if [ -n "$links" ]; then
+        # zig rewrites the manifests it hits, and only reads the objects they name.
+        ${pkgs.coreutils}/bin/cp -r --no-preserve=mode ${zigRuntimeSeed}/h "$cache/h" &&
+          ${pkgs.coreutils}/bin/mkdir "$cache/o" &&
+          ${pkgs.coreutils}/bin/ln -s ${zigRuntimeSeed}/o/* "$cache/o/" || exit
+      fi
+      status=0
+      ZIG_GLOBAL_CACHE_DIR=$cache ZIG_LOCAL_CACHE_DIR=$cache ${effectiveZig}/bin/zig ${args} "''${argv[@]}" \
+        2>"$cache/stderr" || status=$?
+      built=0
+      [ -z "$links" ] ||
+        built=$(${pkgs.findutils}/bin/find "$cache/o" -mindepth 1 -maxdepth 1 ! -type l | ${pkgs.coreutils}/bin/wc -l)
+      miss="flazel: this link built $built runtime objects zigRuntimeSeed lacks (README, Zig)"
+      # Half of Bazel's default --experimental_ui_max_stdouterr_bytes, past which it shows none of it.
+      bound=524288
+      size=$(${pkgs.coreutils}/bin/wc -c <"$cache/stderr")
+      if [ "$size" -le "$bound" ]; then
+        ${pkgs.coreutils}/bin/cat "$cache/stderr" >&2
+        [ "$built" = 0 ] || echo "$miss" >&2
+      else
+        [ "$built" = 0 ] || echo "$miss" >&2
+        echo "flazel: zig printed $size bytes; the last $bound follow" >&2
+        ${pkgs.coreutils}/bin/tail -c "$bound" "$cache/stderr" >&2
+      fi
+      exit $status
+    '';
+
+  zigCompilerArgs = "-target ${zigTarget}";
+  # Undo zig's defaults that gcc and clang lack (README, Zig); -g0 stays out of dbg, where it
+  # would beat the dbg feature's -g.
+  zigDefaultFlags = [ "-fno-sanitize=undefined" ];
+  zigNondebugFlags = [ "-g0" ];
+  # The link flags of opt, fastbuild and dbg, which alone decide the runtimes a link builds.
+  zigSeedModes =
+    let
+      defaults = pkgs.lib.concatStringsSep " " zigDefaultFlags;
+      nondebug = pkgs.lib.concatStringsSep " " zigNondebugFlags;
+    in
+    [
+      "-O2 ${defaults} ${nondebug}"
+      "-O0 ${defaults} ${nondebug}"
+      "-O0 ${defaults}"
+    ];
+
+  # zig's own licence, which covers the compiler_rt it links in, ships only with its source.
+  zigSourceLicense =
+    if effectiveZig ? src then
+      "${effectiveZig.src}/LICENSE"
+    else
+      throw "flazel: zig has no `src` to take its LICENSE from; pass a zig derivation that has one";
+
+  zigRuntimeSeed = pkgs.runCommand "flazel-zig-runtime-${zigTarget}" { } ''
+    export ZIG_GLOBAL_CACHE_DIR=$out ZIG_LOCAL_CACHE_DIR=$out
+    echo 'int main() {}' > seed.cc
+    ${pkgs.lib.concatMapStrings (mode: ''
+      ${effectiveZig}/bin/zig c++ ${zigCompilerArgs} ${mode} ${executableProbeFlags} seed.cc -o seed 2>seed.err ||
+        { cat seed.err >&2; exit 1; }
+    '') zigSeedModes}
+    rm -rf $out/tmp $out/z
+  '';
+
   ccToolchainBinaries = pkgs.runCommand "cc-toolchain-bin" { } (
-    if isClang then
+    if isZig then
+      ''
+        mkdir -p $out/bin
+
+        link_or_stub() {
+          if [ -e "$1" ]; then ln -s "$1" "$out/bin/$2"
+          else ln -s "${pkgs.coreutils}/bin/false" "$out/bin/$2"; fi
+        }
+
+        ln -s ${zigDriver "c++" "c++ ${zigCompilerArgs}"} $out/bin/gcc
+        ln -s ${zigDriver "c++" "c++ ${zigCompilerArgs}"} $out/bin/g++
+        ln -s ${zigDriver "cpp" "c++ ${zigCompilerArgs} -E"} $out/bin/cpp
+        ln -s ${zigDriver "ar" "ar"} $out/bin/ar
+        ln -s ${effectiveLlvmBintools}/bin/llvm-nm $out/bin/nm
+        ln -s ${effectiveLlvmBintools}/bin/llvm-objdump $out/bin/objdump
+        ln -s ${effectiveLlvmBintools}/bin/llvm-objcopy $out/bin/objcopy
+        ln -s ${effectiveLlvmBintools}/bin/llvm-strip $out/bin/strip
+        ln -s ${effectiveLlvmBintools}/bin/ld.lld $out/bin/ld
+        link_or_stub "${effectiveLlvmBintools}/bin/llvm-cov" gcov
+        link_or_stub "${effectiveLlvmBintools}/bin/llvm-dwp" dwp
+        link_or_stub "${effectiveLlvmBintools}/bin/llvm-profdata" llvm-profdata
+      ''
+    else if isClang then
       ''
         mkdir -p $out/bin
 
@@ -639,27 +815,36 @@ let
   # and GCC's libstdc++ headers (Clang on NixOS uses libstdc++, not libc++).
   # share/ holds the sanitizer ignorelists Clang reads implicitly.
   builtinIncludeDirs =
-    (
-      if isClang then
-        [
-          "${toolchainClang}/resource-root/include"
-          "${toolchainClang}/resource-root/share"
-          "${effectiveGcc.cc}/include/c++/${gccVersion}"
-          "${effectiveGcc.cc}/include/c++/${gccVersion}/${targetTriple}"
-        ]
-      else
-        [
-          "${effectiveGcc.cc}/include/c++/${gccVersion}"
-          "${effectiveGcc.cc}/include/c++/${gccVersion}/${targetTriple}"
-          "${effectiveGcc.cc}/lib/gcc/${targetTriple}/${gccVersion}/include"
-          "${effectiveGcc.cc}/lib/gcc/${targetTriple}/${gccVersion}/include-fixed"
-          "${effectiveGcc.cc}/${targetTriple}/sys-include"
-          "${effectiveGcc.cc}/${targetTriple}/include"
-        ]
-    )
-    ++ libcIncludeDirs
-    ++ fortifyIncludeDirs
-    ++ gccWrapperIncludePaths;
+    if isZig then
+      map (dir: "${effectiveZig}/lib/zig/${dir}") [
+        "include"
+        "libcxx/include"
+        "libcxxabi/include"
+        "libunwind/include"
+        "libc/include"
+      ]
+    else
+      (
+        if isClang then
+          [
+            "${toolchainClang}/resource-root/include"
+            "${toolchainClang}/resource-root/share"
+            "${effectiveGcc.cc}/include/c++/${gccVersion}"
+            "${effectiveGcc.cc}/include/c++/${gccVersion}/${targetTriple}"
+          ]
+        else
+          [
+            "${effectiveGcc.cc}/include/c++/${gccVersion}"
+            "${effectiveGcc.cc}/include/c++/${gccVersion}/${targetTriple}"
+            "${effectiveGcc.cc}/lib/gcc/${targetTriple}/${gccVersion}/include"
+            "${effectiveGcc.cc}/lib/gcc/${targetTriple}/${gccVersion}/include-fixed"
+            "${effectiveGcc.cc}/${targetTriple}/sys-include"
+            "${effectiveGcc.cc}/${targetTriple}/include"
+          ]
+      )
+      ++ libcIncludeDirs
+      ++ fortifyIncludeDirs
+      ++ gccWrapperIncludePaths;
 
   # Every header of the builtin include directories, as rules_cc's
   # generate_system_module_map.sh; layering_check accepts system includes by it.
@@ -679,7 +864,9 @@ let
   # ones by the path its -resource-dir names, which it then searches once: the first copy
   # of stdatomic.h would #include_next a second, which its include guard leaves empty.
   compileIsystemFlags =
-    if isClang then
+    if isZig then
+      ""
+    else if isClang then
       ''
         "-isystem", "${toolchainClang}/resource-root/include",
         ${libcIsystemFlags}"-no-canonical-prefixes",
@@ -693,12 +880,29 @@ let
       '';
 
   # libstdc++'s headers, for C++ compiles only: its stdatomic.h would shadow the C one.
-  cxxIsystemFlags = ''
+  cxxIsystemFlags = pkgs.lib.optionalString (!isZig) ''
     "-isystem", "@DEPS@/gcc-lib/include/c++/${gccVersion}",
     "-isystem", "@DEPS@/gcc-lib/include/c++/${gccVersion}/${targetTriple}",
   '';
 
   # module_map: clang only (layering_check); header parsing: supportsHeaderParsing.
+  # The zig kind's attributes, each line ending at the next one's indent; every other kind
+  # leaves them at cc_toolchain_config.bzl's defaults and its BUILD unchanged.
+  zigBuildAttrs =
+    let
+      list = flags: "[${pkgs.lib.concatMapStringsSep ", " (flag: "\"${flag}\"") flags}]";
+    in
+    pkgs.lib.optionalString isZig (
+      pkgs.lib.concatMapStrings (attr: "${attr},\n    ") [
+        "runtimes_built_at_link = True"
+        "no_runpath = True"
+        "no_link_strip = True"
+        "versioned_libraries_by_path = True"
+        "driver_default_flags = ${list zigDefaultFlags}"
+        "driver_nondebug_flags = ${list zigNondebugFlags}"
+      ]
+    );
+
   ccToolchainBuild = pkgs.writeText "BUILD.bazel" ''
     load("@rules_cc//cc:defs.bzl", "cc_toolchain")
     load(":cc_toolchain_config.bzl", "cc_toolchain_config")
@@ -712,7 +916,7 @@ let
 
     cc_toolchain_config(
         name = "local_config_cc_toolchain_config",
-        target_system_name = "${targetTriple}",
+        target_system_name = "${if isZig then zigTarget else targetTriple}",
         target_cpu = "${targetCpu}",
         target_libc = "${libcName}",
         compiler = "${compilerIdentity}",
@@ -736,9 +940,9 @@ let
         freestanding = ${if freestanding then "True" else "False"},
         object_format = "${objectFormat}",
         loads_shared_objects = ${starlarkBool (platform.loadsSharedObjects targetOs)},
-        is_clang = ${if isClang then "True" else "False"},
-        lto_flag = "${if isClang then "-flto=thin" else "-flto=auto"}",
-        parse_headers_flags = [${
+        is_clang = ${starlarkBool clangFamily},
+        lto_flag = "${if clangFamily then "-flto=thin" else "-flto=auto"}",
+        ${zigBuildAttrs}parse_headers_flags = [${
           pkgs.lib.concatMapStringsSep ", " (flag: "\"${flag}\"") parseHeadersFlags
         }],
         supports_embed_dir = ${starlarkBool supportsEmbedDir},
@@ -812,7 +1016,16 @@ let
     cp ${ccToolchainBuild} $out/${generatedBuild}
     cp ${testToolchainBuild} $out/test/${generatedBuild}
     cp ${ccToolchainConfigBzl} $out/cc_toolchain_config.bzl
-    ${pkgs.lib.optionalString isClang "cp ${systemModuleMap} $out/module.modulemap"}
+    ${pkgs.lib.optionalString clangFamily "cp ${systemModuleMap} $out/module.modulemap"}
+    ${pkgs.lib.optionalString isZig ''
+      # llvmBintools has to be zig's own LLVM release: its objdump and nm read zig's objects.
+      zig_llvm=$(ZIG_GLOBAL_CACHE_DIR=$TMPDIR/zig ${effectiveZig}/bin/zig cc --version | sed -n 's/^clang version \([0-9]*\)\..*/\1/p')
+      bintools_llvm=$(${effectiveLlvmBintools}/bin/llvm-nm --version | sed -n 's/.*LLVM version \([0-9]*\)\..*/\1/p')
+      if [ -z "$zig_llvm" ] || [ "$zig_llvm" != "$bintools_llvm" ]; then
+        echo "flazel: zig is built on LLVM ''${zig_llvm:-?}, llvmBintools is LLVM ''${bintools_llvm:-?}; pass the bintools of zig's release" >&2
+        exit 1
+      fi
+    ''}
     cp -r ${ccToolchainBinaries}/bin/* $out/bin/
     ln -s ${checkedCompile} $out/bin/gcc_checked
     ${pkgs.lib.optionalString (
@@ -845,36 +1058,54 @@ let
 
   # Toolchain dependencies - conditionally include libc
   # Both GCC and Clang toolchains need gcc-lib (for libstdc++ headers)
-  localConfigCcDeps = pkgs.runCommand "local_config_cc_toolchain_deps" { } ''
-    mkdir -p $out
-    echo 'package(default_visibility = ["//visibility:public"])' > $out/${generatedBuild}
-    echo 'filegroup(name = "all", srcs = glob(["**/*"]))' >> $out/${generatedBuild}
-    ln -s ${effectiveGcc} $out/gcc
-    ln -s ${effectiveGcc.cc} $out/gcc-lib
-    # gcc's "lib" output holds the shared libstdc++.so (the "out" output above
-    # has only the static .a). Exposed so the link search path can prefer the
-    # shared C++ runtime for both gcc and clang.
-    ln -s ${effectiveGcc.cc.lib or effectiveGcc.cc} $out/gcc-lib-shared
-    ${if libc != null then "ln -s ${libc} $out/libc" else ""}
-    ${if libcStatic != null then "ln -s ${libcStatic} $out/libc-static" else ""}
-    ${if libcDev != null then "ln -s ${libcDev} $out/libc-dev" else ""}
-    ln -s ${if isClang then effectiveLlvmBintools else binutils} $out/binutils
-    ${if threads != null then "ln -s ${threads} $out/threads" else ""}
-    ${if threadsDev != null then "ln -s ${threadsDev} $out/threads-dev" else ""}
-  '';
+  localConfigCcDeps = pkgs.runCommand "local_config_cc_toolchain_deps" { } (
+    if isZig then
+      # bin/ names zig's store paths, so the deps repo carries only the licences of what a link
+      # puts in every executable: libc++, libc++abi, libunwind, and zig's compiler_rt.
+      ''
+        mkdir -p $out/licenses
+        echo 'package(default_visibility = ["//visibility:public"])' > $out/${generatedBuild}
+        echo 'filegroup(name = "all", srcs = glob(["**/*"]))' >> $out/${generatedBuild}
+        echo 'filegroup(name = "runtime_licenses", srcs = glob(["licenses/*"]))' >> $out/${generatedBuild}
+        for runtime in libcxx libcxxabi libunwind; do
+          ln -s ${effectiveZig}/lib/zig/$runtime/LICENSE.TXT $out/licenses/$runtime.txt
+        done
+        ln -s ${zigSourceLicense} $out/licenses/zig.txt
+      ''
+    else
+      ''
+        mkdir -p $out
+        echo 'package(default_visibility = ["//visibility:public"])' > $out/${generatedBuild}
+        echo 'filegroup(name = "all", srcs = glob(["**/*"]))' >> $out/${generatedBuild}
+        ln -s ${effectiveGcc} $out/gcc
+        ln -s ${effectiveGcc.cc} $out/gcc-lib
+        # gcc's "lib" output holds the shared libstdc++.so (the "out" output above
+        # has only the static .a). Exposed so the link search path can prefer the
+        # shared C++ runtime for both gcc and clang.
+        ln -s ${effectiveGcc.cc.lib or effectiveGcc.cc} $out/gcc-lib-shared
+        ${if libc != null then "ln -s ${libc} $out/libc" else ""}
+        ${if libcStatic != null then "ln -s ${libcStatic} $out/libc-static" else ""}
+        ${if libcDev != null then "ln -s ${libcDev} $out/libc-dev" else ""}
+        ln -s ${if isClang then effectiveLlvmBintools else binutils} $out/binutils
+        ${if threads != null then "ln -s ${threads} $out/threads" else ""}
+        ${if threadsDev != null then "ln -s ${threadsDev} $out/threads-dev" else ""}
+      ''
+  );
 
   # Nix store paths for toolchain and libs (read-only)
   # Structure: toolchains/<name>/cc/, toolchains/<name>/deps/, libs/<lib>_<name>/
-  bazelNixDeps = pkgs.runCommand "bazel-nix-deps-${toolchainName}" { } ''
-    mkdir -p $out/toolchains/${toolchainName} $out/libs
-    ln -s ${localConfigCc} $out/toolchains/${toolchainName}/cc
-    ln -s ${localConfigCcDeps} $out/toolchains/${toolchainName}/deps
-    ${builtins.concatStringsSep "\n" (
-      pkgs.lib.mapAttrsToList (name: repo: ''
-        ln -s ${repo} $out/libs/${name}_${toolchainName}
-      '') nixpkgsRepos
-    )}
-  '';
+  bazelNixDeps =
+    assert zigChecked;
+    pkgs.runCommand "bazel-nix-deps-${toolchainName}" { } ''
+      mkdir -p $out/toolchains/${toolchainName} $out/libs
+      ln -s ${localConfigCc} $out/toolchains/${toolchainName}/cc
+      ln -s ${localConfigCcDeps} $out/toolchains/${toolchainName}/deps
+      ${builtins.concatStringsSep "\n" (
+        pkgs.lib.mapAttrsToList (name: repo: ''
+          ln -s ${repo} $out/libs/${name}_${toolchainName}
+        '') nixpkgsRepos
+      )}
+    '';
 in
 {
   inherit

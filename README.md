@@ -686,6 +686,66 @@ clangCfg = flazel.lib.cc.mkConfig {
 A clang toolchain adds `template_diagnostics` and the
 [header checks](#header-checks) `layering_check` and `parse_headers`.
 
+## Zig
+
+A zig toolchain builds executables for a distribution's glibc rather than the
+store's: `zig c++` with libc++ linked statically, every glibc symbol bound at
+the version `target.libcVersion` names or older, the FHS interpreter
+(`/lib64/ld-linux-x86-64.so.2` on x86_64) and no runpath.
+
+```nix
+distCfg = flazel.lib.cc.mkConfig {
+  inherit pkgs;
+  toolchainName = "dist";
+  compiler = "zig";
+  zig = pkgs.zig;
+  llvmBintools = pkgs.llvmPackages_21.bintools-unwrapped; # zig's LLVM major
+  relocationModel = "pie";
+  target = {
+    triple = "x86_64-unknown-linux-gnu";
+    libcVersion = "2.28";
+  };
+  nixpkgsLibs.zlib = pkgs.zlib;
+};
+```
+
+- `llvmBintools` is required and must come from the LLVM major zig is built on
+  (`zig cc --version`); the toolchain build checks this and fails otherwise. Its `objdump`, `nm`,
+  `objcopy` and `strip` are the toolchain's; `ar` is `zig ar`.
+- zig's target is `<cpu>-<os>-<abi>.<libcVersion>`, derived from the triple;
+  `target.zigTarget` names it outright (an OS version, say). It is the
+  toolchain's `target_system_name`, so a rule can read the floor from
+  `CcToolchainInfo.target_gnu_system_name`.
+- The compiler identifies as `clang`. Every action runs `zig c++`, which
+  compiles each source as its extension says.
+- zig builds the runtimes it links (libc++, libunwind, compiler-rt, the glibc
+  stubs) into a cache. Each link gets a cache of its own, started from one the
+  toolchain builds for the flags Bazel's compilation modes pass, so those links
+  take the runtimes as built. Other link flags change what the runtimes are:
+  `-Os` and the `ubsan` feature rebuild part of them on every link, and the
+  `lto` feature rebuilds libc++ on every link. A link that builds runtimes the
+  seed lacks says so on stderr.
+- zig's stderr reaches Bazel unchanged unless it is too large for Bazel to show,
+  as a link that rebuilds runtimes can make it; then only its tail is shown, after
+  its total size.
+- zig's defaults that gcc and clang lack are undone on every compile and link:
+  `-fno-sanitize=undefined` (the `ubsan` feature still turns UBSan on) and, except
+  under `dbg`, `-g0`.
+- Links never strip, whatever `--strip` says: zig's lld reads `-Wl,-S` as dropping
+  the whole symbol table, not only the debug info.
+- The driver rewrites a bare `-g` to `-g2`, clang's meaning, as a workaround for
+  zig's flag parsing, where `-g0` beats a later `-g`. A later `-g0` still beats it.
+- A nixpkgs library links through a stub of its interface: each shared object
+  in `lib/` becomes one with its soname and its exported functions and data,
+  under their default versions, built for the target, and executables get no
+  runpath to it. The real library may need a newer glibc than the target's,
+  which lld refuses; at run time the system's copy is loaded by soname. A
+  library exporting a thread-local symbol fails the stub's build.
+- No `static = true`, no bare metal, no `fully_static_link`.
+- The binaries need the FHS interpreter and carry no runpath, so on NixOS without
+  nix-ld they do not run on the build host; start one through a glibc's loader,
+  `ld-linux-x86-64.so.2 --library-path <dirs> <binary>`, as `tests/cc`'s zig check does.
+
 ## Header checks
 
 `layering_check` needs clang. `parse_headers` needs clang or GCC 15 or later.
