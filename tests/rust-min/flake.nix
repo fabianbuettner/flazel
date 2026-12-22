@@ -40,6 +40,8 @@
           # so this test covers the toolchain's .rmeta glob (the other rust
           # tests stay on 1.85 to keep covering the embedded-metadata layout).
           rustVersion = "1.95.0";
+          # The target sets none, and its source needs this one.
+          edition = "2024";
         };
 
         # The default Bazel and every other supported version, each with its own

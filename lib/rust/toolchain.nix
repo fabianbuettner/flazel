@@ -25,6 +25,8 @@
   rustChannel ? "stable",
   targets ? [ "x86_64-unknown-linux-gnu" ],
   linker ? "bfd",
+  # For targets that set no `edition` themselves.
+  edition ? "2021",
   extraExtensions ? [ ],
 }:
 let
@@ -203,7 +205,7 @@ let
               staticlib_ext = ".a",
               dylib_ext = ".so",
               stdlib_linkflags = ${stdlibLinkflags},
-              default_edition = "2021",
+              default_edition = "${edition}",
           )
 
           toolchain(

@@ -218,6 +218,7 @@ symbols undefined at a later link.
       rustCfg = flazel.lib.rust.mkConfig {
         inherit pkgs;
         rustVersion = "1.85.0";
+        edition = "2024"; # for targets that set none; default 2021
         targets = [
           "x86_64-unknown-linux-gnu"
           "aarch64-apple-ios"
