@@ -245,6 +245,26 @@
             assert evaluates (derivation "8.6.0");
             pkgs.runCommand "flazel-bazel-floor-test" { } "touch $out";
 
+          # A workspace that is new, or new to Rust, gets a dev shell to lock
+          # rules_rust in. Two versions of it are an error.
+          cargo-bazel-without-rules-rust =
+            let
+              cargoBazel = lockFile: rustLib.mkCargoBazel { inherit pkgs lockFile; };
+              locking = paths: {
+                registryFileHashes = pkgs.lib.genAttrs (map (p: "https://bcr.bazel.build/${p}") paths) (_: "");
+              };
+            in
+            assert cargoBazel (coreLib.parseLockFile ./no-such.lock) == null;
+            assert cargoBazel (locking [ "modules/rules_cc/0.2.27/source.json" ]) == null;
+            assert
+              !(builtins.tryEval (
+                cargoBazel (locking [
+                  "modules/rules_rust/0.69.0/source.json"
+                  "modules/rules_rust/0.70.0/source.json"
+                ])
+              )).success;
+            pkgs.runCommand "flazel-cargo-bazel-without-rules-rust-test" { } "touch $out";
+
           # bubblewrap is Linux-only, and other build platforms keep Bazel as is.
           bazel-with-usr-bin-env-darwin =
             let

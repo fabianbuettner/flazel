@@ -13,6 +13,10 @@
 # been verified against. An unknown version fails loudly with TOFU
 # instructions instead of building a mismatched generator.
 #
+# Returns null, with a warning, while the lockfile resolves no rules_rust: a
+# workspace that is new, or new to Rust, needs the dev shell to update it. The
+# dev shell and the derivation accept null.
+#
 # Usage:
 #   cargoBazel = flazel.lib.rust.mkCargoBazel {
 #     inherit pkgs;
@@ -39,9 +43,8 @@ let
       builtins.head sourceJsonUrls
     else
       throw (
-        "mkCargoBazel: expected exactly one resolved rules_rust version in "
-        + "MODULE.bazel.lock, found ${toString (builtins.length sourceJsonUrls)}. "
-        + "Is rules_rust a bazel_dep of this workspace (and the lockfile current)?"
+        "mkCargoBazel: expected one resolved rules_rust version in "
+        + "MODULE.bazel.lock, found ${toString (builtins.length sourceJsonUrls)}."
       );
 
   version = builtins.head (
@@ -68,30 +71,36 @@ let
 
   stripPrefix = sourceJson.strip_prefix or "";
 in
-assert pkgs.lib.assertMsg (
-  sourceJson ? url && sourceJson ? integrity
-) "mkCargoBazel: rules_rust source.json lacks url/integrity";
-assert pkgs.lib.assertMsg (
-  (sourceJson.patches or { }) == { }
-) "mkCargoBazel: rules_rust ${version} carries BCR patches; teach mkCargoBazel to apply them first";
-pkgs.rustPlatform.buildRustPackage {
-  pname = "cargo-bazel";
-  inherit version cargoHash;
-  # The BCR archive (not a parallel GitHub tag fetch): the same bytes bazel
-  # builds the module from, with the integrity recorded in the lockfile.
-  src = pkgs.fetchurl {
-    url = sourceJson.url;
-    hash = sourceJson.integrity;
-    name = "rules_rust-${version}.tar.gz";
-  };
-  sourceRoot = "${if stripPrefix == "" then "." else stripPrefix}/crate_universe";
-  # vendor mode parses `bazel info release` assuming the official "release
-  # X.Y.Z" format; nix-built bazel reports "X.Y.Z- (@non-git)" (bazel's own
-  # non-git stamping, pinned by nixpkgs for determinism) and the parse panics
-  # the whole vendor run. Lenient-parse patch; drop once upstream accepts an
-  # equivalent fix.
-  patches = [ ./cargo-bazel-release-parse.patch ];
-  nativeBuildInputs = [ pkgs.pkg-config ];
-  buildInputs = [ pkgs.openssl ];
-  doCheck = false;
-}
+if sourceJsonUrls == [ ] then
+  pkgs.lib.warn (
+    "mkCargoBazel: MODULE.bazel.lock resolves no rules_rust, so there is no "
+    + "cargo-bazel. Run `bazel mod deps`, then enter the shell again."
+  ) null
+else
+  assert pkgs.lib.assertMsg (
+    sourceJson ? url && sourceJson ? integrity
+  ) "mkCargoBazel: rules_rust source.json lacks url/integrity";
+  assert pkgs.lib.assertMsg (
+    (sourceJson.patches or { }) == { }
+  ) "mkCargoBazel: rules_rust ${version} carries BCR patches; teach mkCargoBazel to apply them first";
+  pkgs.rustPlatform.buildRustPackage {
+    pname = "cargo-bazel";
+    inherit version cargoHash;
+    # The BCR archive (not a parallel GitHub tag fetch): the same bytes bazel
+    # builds the module from, with the integrity recorded in the lockfile.
+    src = pkgs.fetchurl {
+      url = sourceJson.url;
+      hash = sourceJson.integrity;
+      name = "rules_rust-${version}.tar.gz";
+    };
+    sourceRoot = "${if stripPrefix == "" then "." else stripPrefix}/crate_universe";
+    # vendor mode parses `bazel info release` assuming the official "release
+    # X.Y.Z" format; nix-built bazel reports "X.Y.Z- (@non-git)" (bazel's own
+    # non-git stamping, pinned by nixpkgs for determinism) and the parse panics
+    # the whole vendor run. Lenient-parse patch; drop once upstream accepts an
+    # equivalent fix.
+    patches = [ ./cargo-bazel-release-parse.patch ];
+    nativeBuildInputs = [ pkgs.pkg-config ];
+    buildInputs = [ pkgs.openssl ];
+    doCheck = false;
+  }

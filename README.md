@@ -234,7 +234,8 @@ symbols undefined at a later link.
 
       # Optional: for crate_universe users. Version + source derive from the
       # lockfile's resolved rules_rust, so the generator cannot skew from the
-      # bazel_dep the build uses.
+      # bazel_dep the build uses. Null until the lockfile names rules_rust: run
+      # `bazel mod deps` in the first shell, then enter the shell again.
       cargoBazel = flazel.lib.rust.mkCargoBazel {
         inherit pkgs;
         lockFile = flazel.lib.parseLockFile ./MODULE.bazel.lock;
