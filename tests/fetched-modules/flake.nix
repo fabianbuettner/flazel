@@ -43,10 +43,12 @@
         configurations = {
           zlib = {
             flags = [ ];
+            module = "zlib";
             expect = "flazel fetched modules ok: 1.3.1";
           };
           lz4 = {
             flags = [ "--define=compressor=lz4" ];
+            module = "lz4";
             expect = "flazel fetched modules ok: 1.10.0";
           };
         };
@@ -55,28 +57,53 @@
           variant: configuration:
           let
             c = configurations.${configuration};
+            common = {
+              inherit pkgs;
+              inherit (variant) bazel;
+              caches = cachesFor variant;
+              lockFile = variant.lockOverride;
+              cfg = ccCfg;
+            };
           in
-          flazel.lib.cc.mkDerivation {
-            inherit pkgs;
-            inherit (variant) bazel;
-            caches = cachesFor variant;
-            lockFile = variant.lockOverride;
-            cfg = ccCfg;
-            name = "flazel-fetched-modules-${configuration}${variant.suffix}";
-            src = ./.;
-            bazelCommand = "build ${toString c.flags} //:hello";
-            installPhase = ''
-              mkdir -p $out/bin
-              cp -L bazel-bin/hello $out/bin/hello
+          flazel.lib.cc.mkDerivation (
+            common
+            // {
+              # Without main.cc, so a change there leaves it as it is.
+              diskCache = flazel.lib.cc.mkDiskCache (
+                common
+                // {
+                  name = "flazel-fetched-modules-${configuration}-deps${variant.suffix}";
+                  src = pkgs.lib.fileset.toSource {
+                    root = ./.;
+                    fileset = pkgs.lib.fileset.unions [
+                      ./.bazelrc
+                      ./BUILD.bazel
+                      ./MODULE.bazel
+                      ./MODULE.bazel.lock
+                    ];
+                  };
+                  bazelFlags = toString c.flags;
+                  targets = "@${c.module}";
+                }
+              );
+              extraNativeBuildInputs = [ pkgs.jq ];
+              name = "flazel-fetched-modules-${configuration}${variant.suffix}";
+              src = ./.;
+              bazelCommand = "build ${toString c.flags} --execution_log_json_file=$TMPDIR/actions.json //:hello";
+              installPhase = ''
+                bash ${flazel}/tests/assert-cached.sh "$TMPDIR/actions.json" ${c.module}
+                mkdir -p $out/bin
+                cp -L bazel-bin/hello $out/bin/hello
 
-              got=$(./bazel-bin/hello)
-              echo "binary output: $got"
-              [ "$got" = "${c.expect}" ] || {
-                echo "FAIL: unexpected binary output" >&2
-                exit 1
-              }
-            '';
-          };
+                got=$(./bazel-bin/hello)
+                echo "binary output: $got"
+                [ "$got" = "${c.expect}" ] || {
+                  echo "FAIL: unexpected binary output" >&2
+                  exit 1
+                }
+              '';
+            }
+          );
 
         mkShell =
           variant:

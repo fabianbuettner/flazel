@@ -50,6 +50,7 @@
 
       # Import core modules once
       coreDeriv = import ./lib/core/derivation.nix;
+      mkDiskCache = import ./lib/core/disk-cache.nix;
 
       # Core library functions (language-agnostic)
       coreLib = {
@@ -92,6 +93,9 @@
         # CC-specific derivation (auto-inject the flazel module override)
         mkDerivation = withFlazelModule (import ./lib/cc/derivation.nix);
 
+        # Compiled dependencies, for mkDerivation's diskCache
+        mkDiskCache = withFlazelModule (mkDiskCache (import ./lib/cc/derivation.nix));
+
         # CC-specific dev shell (auto-inject the flazel module override)
         mkDevShell = withFlazelModule (import ./lib/cc/dev-shell.nix);
       };
@@ -112,6 +116,9 @@
 
         # Rust-specific derivation (auto-inject the flazel module override)
         mkDerivation = withFlazelModule (import ./lib/rust/derivation.nix);
+
+        # Compiled dependencies, for mkDerivation's diskCache
+        mkDiskCache = withFlazelModule (mkDiskCache (import ./lib/rust/derivation.nix));
 
         # Rust-specific dev shell (auto-inject the flazel module override)
         mkDevShell = withFlazelModule (import ./lib/rust/dev-shell.nix);

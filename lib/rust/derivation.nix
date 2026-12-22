@@ -28,6 +28,8 @@
   # See lib/core/derivation.nix.
   perl ? null,
   bazelrcFragments ? [ ],
+  # See lib/core/derivation.nix.
+  diskCache ? null,
   cargoBazel ? null,
   # CC toolchains for linking (rust binaries need a linker; on NixOS it must
   # come from Nix). Keyed by name, same shape as cc.mkDevShell's toolchains.
@@ -77,6 +79,7 @@ coreDeriv.mkFlazelDerivation {
     installPhase
     perl
     bazelrcFragments
+    diskCache
     depsEntries
     ;
 

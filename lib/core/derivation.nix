@@ -291,6 +291,8 @@ rec {
       perl ? null,
       # rc files the generated bazelrc imports, after flazel's own lines.
       bazelrcFragments ? [ ],
+      # A Bazel disk cache the build starts from, see disk-cache.nix.
+      diskCache ? null,
       nativeBuildInputs ? [ ],
       buildInputs ? [ ],
       runtimeDependencies ? [ ],
@@ -319,6 +321,11 @@ rec {
 
       buildPhase = ''
         export HOME=$TMPDIR
+        ${pkgs.lib.optionalString (diskCache != null) ''
+          # A copy: Bazel writes to its disk cache.
+          cp -r --no-preserve=mode ${diskCache} $TMPDIR/disk-cache
+          echo "build --disk_cache=$TMPDIR/disk-cache" >> $HOME/.bazelrc
+        ''}
         if ${pkgs.lib.concatMapStringsSep " && " (m: "[ ! -e ${m} ]") workspaceMarkers}; then
           echo "flazel: $PWD is not a Bazel workspace: it has none of" \
             "${pkgs.lib.concatStringsSep ", " workspaceMarkers}." >&2

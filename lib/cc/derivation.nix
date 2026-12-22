@@ -29,6 +29,8 @@
   # See lib/core/derivation.nix.
   perl ? null,
   bazelrcFragments ? [ ],
+  # See lib/core/derivation.nix.
+  diskCache ? null,
   extraNativeBuildInputs ? [ ],
   extraBuildInputs ? [ ],
 }:
@@ -56,6 +58,7 @@ coreDeriv.mkFlazelDerivation {
     installPhase
     perl
     bazelrcFragments
+    diskCache
     ;
 
   toolchainLines = ccSelection.lines;

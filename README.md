@@ -1268,6 +1268,52 @@ archives = flazel.lib.parseArchiveManifest ./flazel-archives.json ++ [
 ];
 ```
 
+## Keeping compiled dependencies between Nix builds
+
+A build in the Nix sandbox cannot see your Bazel cache, so it compiles every
+dependency again whenever your code changes. `mkDiskCache` compiles them in a
+derivation of its own, which changes only with them and the toolchain:
+
+```nix
+deps = flazel.lib.rust.mkDiskCache {
+  inherit pkgs caches cfg;
+  ccToolchains.default = ccCfg;
+  name = "my-project-deps";
+  src = lib.fileset.toSource {
+    root = ./.;
+    fileset = lib.fileset.unions [
+      ./.bazelrc ./3rdparty ./BUILD.bazel ./MODULE.bazel ./MODULE.bazel.lock
+      ./crates_vendor_extension.bzl
+    ];
+  };
+  # Every vendored crate. `:all` would skip them: they are tagged manual.
+  targets = "$(bazel query 'kind(alias, @crate_vendor//:all)')";
+};
+
+app = flazel.lib.rust.mkDerivation {
+  # pkgs, caches, cfg, ... as above
+  diskCache = deps;
+};
+```
+
+`flazel.lib.cc.mkDiskCache` does the same for C and C++, with targets such as
+`"@zlib @openssl//:ssl"`.
+
+Keep your own code out of `src`. Bazel loads every package that registers a
+toolchain, and every package an aspect in `.bazelrc` names, so give those packages
+of their own, away from your code.
+
+Both derivations need the same toolchains and flags: give those of `app`'s
+`bazelCommand`, such as `-c opt`, as `bazelFlags`. Bazel does not report a miss;
+the `disk cache hit` count in the summary line of `app`'s build log shows whether
+it worked.
+
+A target built through a configuration transition is not the plain target, so it
+misses, and all its dependencies are compiled a second time. If only a few of your
+own targets read the setting, declare those once per choice and let each binary
+depend on the ones it needs, without a transition. A build setting given as a flag
+of the whole build does not cause misses in dependencies that do not read it.
+
 ## Reproducible releases
 
 ```nix

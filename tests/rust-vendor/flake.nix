@@ -63,31 +63,61 @@
             };
           };
 
+        mkCommon = variant: {
+          inherit pkgs;
+          inherit (variant) bazel;
+          inherit (inputsFor variant) caches;
+          lockFile = variant.lockOverride;
+          cfg = rustCfg;
+          ccToolchains.default = ccCfg;
+        };
+
+        # Without src/, so a change there leaves it as it is.
+        mkCrates =
+          variant:
+          flazel.lib.rust.mkDiskCache (
+            mkCommon variant
+            // {
+              name = "flazel-rust-vendor-crates${variant.suffix}";
+              src = pkgs.lib.fileset.toSource {
+                root = ./.;
+                fileset = pkgs.lib.fileset.unions [
+                  ./.bazelrc
+                  ./3rdparty
+                  ./BUILD.bazel
+                  ./MODULE.bazel
+                  ./MODULE.bazel.lock
+                ];
+              };
+              targets = "$(bazel query 'kind(alias, //3rdparty/crates:all)')";
+            }
+          );
+
         # Hermetic OFFLINE build of a binary using a vendored crate. Added once
         # 3rdparty/crates is generated (nix develop -c bazel run //:crate_vendor).
         mkCheck =
           variant:
-          flazel.lib.rust.mkDerivation {
-            inherit pkgs;
-            inherit (variant) bazel;
-            inherit (inputsFor variant) caches;
-            lockFile = variant.lockOverride;
-            cfg = rustCfg;
-            ccToolchains.default = ccCfg;
-            name = "flazel-rust-vendor${variant.suffix}";
-            src = ./.;
-            bazelCommand = "build //:vendor_hello";
-            installPhase = ''
-              got=$(./bazel-bin/vendor_hello)
-              echo "binary: $got"
-              [ "$got" = "itoa: 42" ] || {
-                echo "FAIL: $got" >&2
-                exit 1
-              }
-              mkdir -p "$out"
-              echo ok > "$out/result"
-            '';
-          };
+          flazel.lib.rust.mkDerivation (
+            mkCommon variant
+            // {
+              name = "flazel-rust-vendor${variant.suffix}";
+              src = ./.;
+              diskCache = mkCrates variant;
+              extraNativeBuildInputs = [ pkgs.jq ];
+              bazelCommand = "build --execution_log_json_file=$TMPDIR/actions.json //:vendor_hello";
+              installPhase = ''
+                bash ${flazel}/tests/assert-cached.sh "$TMPDIR/actions.json" 3rdparty/crates
+                got=$(./bazel-bin/vendor_hello)
+                echo "binary: $got"
+                [ "$got" = "itoa: 42" ] || {
+                  echo "FAIL: $got" >&2
+                  exit 1
+                }
+                mkdir -p "$out"
+                echo ok > "$out/result"
+              '';
+            }
+          );
 
         # Used to (re)vendor and to generate locks: nix develop, then
         # `bazel run //:crate_vendor`.
