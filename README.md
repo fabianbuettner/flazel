@@ -1328,7 +1328,10 @@ A target built through a configuration transition is not the plain target, so it
 misses, and all its dependencies are compiled a second time. If only a few of your
 own targets read the setting, declare those once per choice and let each binary
 depend on the ones it needs, without a transition. A build setting given as a flag
-of the whole build does not cause misses in dependencies that do not read it.
+of the whole build does not cause misses in dependencies that do not read it. If a
+transition only sets a flag that every binary of the build wants, set the flag for
+both derivations instead: the transition then changes nothing, and the dependencies
+are compiled once.
 
 ## Reproducible releases
 
