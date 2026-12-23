@@ -167,7 +167,7 @@
   "moduleExtensions": {
     "//:crates_vendor_extension.bzl%crates": {
       "general": {
-        "bzlTransitiveDigest": "jtJtOZSRzFcKjHnTmhK51Q/HqNdEosY2FzBTOajQbtk=",
+        "bzlTransitiveDigest": "CYhzzAtIPH+/WLxju5466ksrbKSckMleJuS1ienHnag=",
         "usagesDigest": "28ANJWVxxAy09tqeC0RKgsRrRsf2GKn4jJdcQb/JOoA=",
         "recordedFileInputs": {},
         "recordedDirentsInputs": {},
@@ -370,6 +370,16 @@
               ],
               "strip_prefix": "heck-0.5.0",
               "build_file": "@@//3rdparty/crates:BUILD.heck-0.5.0.bazel"
+            }
+          },
+          "crate_vendor__hex-literal-0.4.1": {
+            "repoRuleId": "@@bazel_tools//tools/build_defs/repo:git.bzl%git_repository",
+            "attributes": {
+              "commit": "b8bd42f441f8e2987ded60fbaa809e7bf9d17a8e",
+              "init_submodules": true,
+              "remote": "https://github.com/RustCrypto/utils",
+              "build_file": "@@//3rdparty/crates:BUILD.hex-literal-0.4.1.bazel",
+              "strip_prefix": "hex-literal"
             }
           },
           "crate_vendor__id-arena-2.3.0": {

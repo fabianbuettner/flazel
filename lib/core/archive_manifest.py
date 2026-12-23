@@ -1,6 +1,6 @@
 """flazel-lock-archives: writes flazel-archives.json, the downloads a build
-makes (urls, sha256, canonical_id), for mkBcrCaches' archives. See the README
-for usage.
+makes (urls, sha256, canonical_id) and the git commits it fetches (git,
+commit, object), for mkBcrCaches' archives. See the README for usage.
 
 The lockfile records every module of the resolution, also those resolved
 only for their version, and omits reproducible extensions, the root
@@ -18,6 +18,10 @@ skipped, and refused if a build downloads its archive, where the archive
 names a sha256. Any other is a module's: one that falls short is skipped if
 it is local, and refused otherwise, since the manifest could not make it
 offline.
+
+A git repository is declared by its remote and commit. Its entry carries the
+commit object, from which, with the sources, the offline build makes the
+commit again (bcr-cache.nix).
 
 The declared set is cut down to what analyses of the build, one per
 argument group, each in a probe output base, download into an empty
@@ -53,6 +57,8 @@ DIFFERS = 3
 
 # Module repositories that fetch nothing.
 LOCAL_RULES = ("local_repository", "local_config_platform")
+
+GIT_RULES = ("git_repository", "new_git_repository")
 
 # How Bazel 9 prints a repository it has no rule call for, such as
 # bazel_tools or an --override_repository target, both local.
@@ -101,6 +107,15 @@ def download(urls, sha256, canonical_id):
     return (urls, sha256, canonical_id)
 
 
+def git_pin(block, rule):
+    """(remote, commit) of a git repository's spec, or None for any other
+    and for one that names no full commit."""
+    commit = literal_attr(block, "commit", "")
+    if rule not in GIT_RULES or not re.fullmatch("[0-9a-f]{40}", commit):
+        return None
+    return (literal_attr(block, "remote", ""), commit)
+
+
 def parse_blocks(dump):
     """Split a show_repo dump into blocks, in argument order."""
     blocks = []
@@ -144,6 +159,7 @@ def parse_blocks(dump):
                 tuple(source_urls(block)), digest, canonical_id
             ),
             "extra": extra,
+            "git": git_pin(block, rule.group(1) if rule else None),
         })
     return blocks
 
@@ -160,7 +176,8 @@ def declared_entries(blocks):
     entries = set()
     skipped = []
     for block in blocks:
-        downloads = [block["archive"], *block["extra"]]
+        source = [] if block["git"] else [block["archive"]]
+        downloads = [*source, *block["extra"]]
         if all(map(complete, downloads)):
             entries.update(downloads)
         elif block["generated"]:
@@ -169,8 +186,8 @@ def declared_entries(blocks):
             sys.exit(
                 f"module {block['canonical']} "
                 f"({block['rule'] or 'no rule'}) is not supported offline: "
-                "only an archive whose every download has a sha256 "
-                "integrity is"
+                "only a git commit, or an archive whose every download has "
+                "a sha256 integrity, is"
             )
     return entries, skipped
 
@@ -266,8 +283,9 @@ def probe_path(prefix):
 
 
 def probe(base, repository_cache, build_args):
-    """Runs the observing build: (observed sha256s, None), or (None, its
-    stderr) if it failed or a signal stopped it."""
+    """Runs the observing build: (observed sha256s and names of fetched
+    repositories, None), or (None, its stderr) if it failed or a signal
+    stopped it."""
     os.mkdir(repository_cache, 0o700)
     os.mkdir(base, 0o700)
     if deferred["signum"]:
@@ -296,9 +314,10 @@ def probe(base, repository_cache, build_args):
     if child.returncode != 0:
         return None, err
     cadir = os.path.join(repository_cache, "content_addressable", "sha256")
-    if not os.path.isdir(cadir):
-        return set(), None
-    return {h.lower() for h in os.listdir(cadir)}, None
+    observed = set(os.listdir(os.path.join(base, "external")))
+    if os.path.isdir(cadir):
+        observed |= {h.lower() for h in os.listdir(cadir)}
+    return observed, None
 
 
 def shutdown_probe(base):
@@ -313,7 +332,8 @@ def shutdown_probe(base):
 
 
 def observe(build_args):
-    """sha256s a build downloads into an empty repository cache.
+    """sha256s a build downloads into an empty repository cache, and the
+    names of the repositories it fetches.
 
     A fresh output base is required, not optional: this process has already
     run `bazel mod`, so the warm one holds every external repo and a probe
@@ -357,8 +377,8 @@ def manifest_of(entries, observed):
     kept = {d for d in entries if d[1].lower() in observed}
     if entries and not kept:
         sys.exit(
-            f"observed {len(observed)} archives, none of the {len(entries)} "
-            "declared; refusing an empty manifest"
+            f"observed none of the {len(entries)} declared archives; "
+            "refusing an empty manifest"
         )
     print(
         f"observed {len(kept)} of {len(entries)} declared archives",
@@ -373,12 +393,49 @@ def as_entry(d):
             "canonical_id": canonical_id}
 
 
+def git(*args):
+    res = subprocess.run(["git", *args], capture_output=True, check=False)
+    if res.returncode != 0:
+        sys.stderr.write(res.stderr.decode(errors="replace"))
+        sys.exit(f"git {args[-1]} failed")
+    return res.stdout
+
+
+def as_git_entry(pin):
+    """The manifest entry of a commit, with its object asked of the remote."""
+    remote, commit = pin
+    with tempfile.TemporaryDirectory(prefix="flazel-git-") as repo:
+        at = "--git-dir=" + repo
+        git("init", "--quiet", "--bare", repo)
+        git(at, "fetch", "--quiet", "--depth=1", "--filter=blob:none",
+            remote, commit)
+        tree = git(at, "ls-tree", "-r", commit)
+        if re.search(rb"^160000 ", tree, re.M):
+            sys.exit(f"{remote} at {commit} has submodules; not supported "
+                     "offline")
+        try:
+            text = git(at, "cat-file", "commit", commit).decode()
+        except UnicodeDecodeError:
+            sys.exit(f"{remote}: commit {commit} is not UTF-8; not supported "
+                     "offline")
+    return {"git": remote, "commit": commit, "object": text}
+
+
+def git_entries(blocks, observed):
+    """The entries of the commits the builds fetch, sorted by remote."""
+    return [
+        as_git_entry(pin)
+        for pin in sorted({
+            b["git"] for b in blocks if b["git"] and b["canonical"] in observed
+        })
+    ]
+
+
 def derive(build_arg_groups):
     """The manifest, from the current resolution and one observing build
     per argument group."""
-    entries, skipped = declared_entries(
-        parse_blocks(bazel("mod", "show_repo", "--all_repos", LOCKFILE))
-    )
+    blocks = parse_blocks(bazel("mod", "show_repo", "--all_repos", LOCKFILE))
+    entries, skipped = declared_entries(blocks)
     # Every repo a ruleset could create is declared, and Bazel fetches them
     # lazily, so crate_universe declares one repo per Cargo-lockfile crate
     # while a build links a fraction.
@@ -386,12 +443,13 @@ def derive(build_arg_groups):
     for build_args in build_arg_groups:
         observed |= observe(build_args)
     refuse_fetched_skipped(skipped, observed)
-    return manifest_of(entries, observed)
+    return manifest_of(entries, observed) + git_entries(blocks, observed)
 
 
 def as_set(manifest):
     return {
-        (tuple(e["urls"]), e["sha256"].lower(), e["canonical_id"])
+        ((e["git"],), e["commit"], e["object"]) if "git" in e
+        else (tuple(e["urls"]), e["sha256"].lower(), e["canonical_id"])
         for e in manifest
     }
 
@@ -400,8 +458,8 @@ def check(manifest, path):
     """Exit status of comparing manifest with the file at path."""
     with open(path) as f:
         loaded = json.load(f)
-    if any("urls" not in e for e in loaded):
-        print(f"{path} has entries without urls; regenerate it",
+    if any("urls" not in e and "git" not in e for e in loaded):
+        print(f"{path} has entries without urls or git; regenerate it",
               file=sys.stderr)
         return DIFFERS
     committed = as_set(loaded)

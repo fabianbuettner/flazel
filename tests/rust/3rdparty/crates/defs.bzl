@@ -16,6 +16,7 @@
 """
 
 load("@bazel_skylib//lib:selects.bzl", "selects")
+load("@bazel_tools//tools/build_defs/repo:git.bzl", "git_repository")
 load("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 load("@bazel_tools//tools/build_defs/repo:utils.bzl", "maybe")
 
@@ -295,6 +296,7 @@ def aliases(
 _NORMAL_DEPENDENCIES = {
     "hello": {
         _COMMON_CONDITION: {
+            "hex-literal": Label("@crate_vendor//:hex-literal-0.4.1"),
             "serde": Label("@crate_vendor//:serde-1.0.228"),
             "serde_json": Label("@crate_vendor//:serde_json-1.0.150"),
             "tokio": Label("@crate_vendor//:tokio-1.52.3"),
@@ -601,6 +603,16 @@ def crate_repositories():
         urls = ["https://static.crates.io/crates/heck/0.5.0/download"],
         strip_prefix = "heck-0.5.0",
         build_file = Label("//3rdparty/crates:BUILD.heck-0.5.0.bazel"),
+    )
+
+    maybe(
+        git_repository,
+        name = "crate_vendor__hex-literal-0.4.1",
+        commit = "b8bd42f441f8e2987ded60fbaa809e7bf9d17a8e",
+        init_submodules = True,
+        remote = "https://github.com/RustCrypto/utils",
+        build_file = Label("//3rdparty/crates:BUILD.hex-literal-0.4.1.bazel"),
+        strip_prefix = "hex-literal",
     )
 
     maybe(
@@ -1164,6 +1176,7 @@ def crate_repositories():
     )
 
     return [
+        struct(repo = "crate_vendor__hex-literal-0.4.1", is_dev_dep = False),
         struct(repo = "crate_vendor__serde-1.0.228", is_dev_dep = False),
         struct(repo = "crate_vendor__serde_json-1.0.150", is_dev_dep = False),
         struct(repo = "crate_vendor__tokio-1.52.3", is_dev_dep = False),

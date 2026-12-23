@@ -183,11 +183,33 @@
 
           # flazel-lock-archives' parsing, over recorded Bazel output: the
           # sandbox has no network for Bazel to produce it.
-          archive-manifest = pkgs.runCommand "flazel-archive-manifest-test" { } ''
-            ${pkgs.python3}/bin/python3 -I ${./lib/core/archive_manifest_test.py} \
-              ${./lib/core/archive_manifest.py} ${./lib/core/testdata}
-            touch $out
-          '';
+          archive-manifest =
+            pkgs.runCommand "flazel-archive-manifest-test" { nativeBuildInputs = [ pkgs.gitMinimal ]; }
+              ''
+                ${pkgs.python3}/bin/python3 -I ${./lib/core/archive_manifest_test.py} \
+                  ${./lib/core/archive_manifest.py} ${./lib/core/testdata}
+                touch $out
+              '';
+
+          # A commit whose .gitattributes keeps files out of archives, fetched
+          # from its mirror.
+          git-mirror =
+            let
+              archives = coreLib.parseArchiveManifest ./lib/core/testdata/git/export-ignore.json;
+              caches = coreLib.mkBcrCaches {
+                inherit pkgs archives;
+                lockFile = { };
+              };
+              pin = builtins.head archives;
+            in
+            pkgs.runCommand "flazel-git-mirror-test" { nativeBuildInputs = [ pkgs.gitMinimal ]; } ''
+              export GIT_CONFIG_GLOBAL=${caches.gitConfig}
+              git init --quiet .
+              git fetch --quiet --depth=1 ${pin.git} ${pin.commit}
+              git reset --quiet --hard ${pin.commit}
+              [ -d lib/tests ]
+              touch $out
+            '';
 
           # Each branch of bazelWithUsrBinEnv, around a fake Bazel.
           bazel-with-usr-bin-env =

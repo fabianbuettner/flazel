@@ -32,6 +32,18 @@ filegroup(
 
 # Workspace Member Dependencies
 alias(
+    name = "hex-literal-0.4.1",
+    actual = "@crate_vendor__hex-literal-0.4.1//:hex_literal",
+    tags = ["manual"],
+)
+
+alias(
+    name = "hex-literal",
+    actual = "@crate_vendor__hex-literal-0.4.1//:hex_literal",
+    tags = ["manual"],
+)
+
+alias(
     name = "proptest-1.11.0",
     actual = "@crate_vendor__proptest-1.11.0//:proptest",
     tags = ["manual"],

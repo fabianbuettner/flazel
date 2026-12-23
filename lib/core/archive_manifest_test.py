@@ -16,10 +16,12 @@ testdata/show_repo/bazel<N>-all_repos.txt holds blocks of `bazel mod show_repo
 project of tests/archive-override's helper module, zlib 1.3.2 (overlay files)
 and a use_repo_rule http_file named two_urls with archive-override's urls.
 """
+import hashlib
 import importlib.util
 import os
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -36,6 +38,9 @@ URL = ("https://github.com/bazelbuild/platforms/releases/download/1.0.0/"
        "platforms-1.0.0.tar.gz")
 SHA = "3384eb1c30762704fbe38e440204e114154086c8fc8a8c2e3e28441028c019a8"
 ARCHIVE = ((URL,), SHA, "")
+
+GIT_PIN = ("https://github.com/bazelbuild/platforms.git",
+           "ab99943ab6bed53cff461a3afa99fc79d31e4351")
 
 BCR = "https://bcr.bazel.build/modules/"
 LIBPFM = {
@@ -113,10 +118,21 @@ class OverrideEntries(unittest.TestCase):
                     ["local_repository", "http_archive"],
                 )
 
-    def test_git_override_refused(self):
+    def test_a_git_commit_is_no_archive(self):
         for v in VERSIONS:
             with self.subTest(bazel=v):
-                self.refused(dump(v, "git"))
+                text = dump(v, "git")
+                self.assertEqual(self.entries(text), set())
+                self.assertEqual(am.parse_blocks(text)[1]["git"], GIT_PIN)
+
+    def test_a_git_branch_or_short_commit_refused(self):
+        for commit in ('commit = "ab99943"', 'branch = "main"'):
+            with self.subTest(commit):
+                text = dump(9, "git").replace(
+                    f'commit = "{GIT_PIN[1]}"', commit
+                )
+                self.assertIn(commit, text)
+                self.refused(text)
 
     def test_missing_integrity_refused(self):
         for v in VERSIONS:
@@ -321,6 +337,64 @@ class AllRepos(unittest.TestCase):
         with self.assertRaises(SystemExit) as cm:
             declared(text)
         self.assertIn("module bazel_tools (no rule)", str(cm.exception.code))
+
+
+class GitCommits(unittest.TestCase):
+    """as_git_entry over a repository on this disk, and what of it is kept."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.git("init", "--quiet")
+        with open(os.path.join(self.dir.name, "file"), "w") as f:
+            f.write("text")
+        self.git("add", "file")
+
+    def git(self, *args):
+        return subprocess.run(
+            ["git", "-C", self.dir.name, "-c", "user.name=n",
+             "-c", "user.email=e", *args],
+            check=True, capture_output=True,
+        ).stdout
+
+    def commit(self, *args):
+        self.git(*args, "commit", "--quiet", "-m", "m\u00fc")
+        return "file://" + self.dir.name, self.git(
+            "rev-parse", "HEAD").decode().strip()
+
+    def test_the_entry_holds_the_object_that_names_the_commit(self):
+        remote, commit = self.commit()
+        entry = am.as_git_entry((remote, commit))
+        self.assertEqual((entry["git"], entry["commit"]), (remote, commit))
+        body = entry["object"].encode()
+        header = b"commit %d\0" % len(body)
+        self.assertEqual(hashlib.sha1(header + body).hexdigest(), commit)
+
+    def refused(self, pin, why):
+        with self.assertRaises(SystemExit) as cm:
+            am.as_git_entry(pin)
+        self.assertIn(why, str(cm.exception.code))
+
+    def test_submodules_are_refused(self):
+        self.git("update-index", "--add", "--cacheinfo",
+                 "160000," + "1" * 40 + ",sub")
+        self.refused(self.commit(), "submodules")
+
+    def test_a_commit_that_is_not_utf8_is_refused(self):
+        self.refused(self.commit("-c", "i18n.commitEncoding=latin1",
+                                 "-c", "user.name=" + "\udcfc"), "UTF-8")
+
+    def test_an_unknown_commit_is_refused(self):
+        remote, _ = self.commit()
+        self.refused((remote, "1" * 40), "failed")
+
+    def test_only_commits_the_build_fetched_are_kept(self):
+        remote, commit = self.commit()
+        blocks = [{"git": (remote, commit), "canonical": "used"},
+                  {"git": (remote, "1" * 40), "canonical": "unused"},
+                  {"git": None, "canonical": "archive"}]
+        kept = am.git_entries(blocks, {"used", "archive"})
+        self.assertEqual([e["commit"] for e in kept], [commit])
 
 
 class Derive(unittest.TestCase):

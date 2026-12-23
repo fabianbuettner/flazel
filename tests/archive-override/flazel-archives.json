@@ -93,13 +93,6 @@
   },
   {
     "urls": [
-      "https://github.com/bazelbuild/bazel-skylib/releases/download/1.9.0/bazel-skylib-1.9.0.tar.gz"
-    ],
-    "sha256": "3b5b49006181f5f8ff626ef8ddceaa95e9bb8ad294f7b5d7b11ea9f7ddaf8c59",
-    "canonical_id": ""
-  },
-  {
-    "urls": [
       "https://github.com/bazelbuild/platforms/releases/download/1.0.0/platforms-1.0.0.tar.gz"
     ],
     "sha256": "3384eb1c30762704fbe38e440204e114154086c8fc8a8c2e3e28441028c019a8",
@@ -153,5 +146,10 @@
     ],
     "sha256": "687e98a471973b5c5fd711750c40b8b82c0ade33f649db65e00b290f29345a2b",
     "canonical_id": ""
+  },
+  {
+    "git": "https://github.com/bazelbuild/bazel-skylib.git",
+    "commit": "53f6d0dfe32d2f71e14d27b9ccf00688c156da22",
+    "object": "tree ca4263bb89148cb486228f4c48de30442a313d88\nparent 33c19ce8dcc8a567c88989867a4d5e176c6b57e7\nauthor Alexandre Rostovtsev <arostovtsev@google.com> 1765880552 -0500\ncommitter GitHub <noreply@github.com> 1765880552 +0100\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n wsFcBAABCAAQBQJpQTLoCRC1aQ7uu5UhlAAAhE8QAI9wS8OuzUfTnFUojGpw+uEh\n 3kWps3JSS7Zzz+GLlQrgNWNsd5Z78Bcz6n9Mrh3Z1Q8j+Mxpr5J8HOZvvy4SqxF0\n +ioT8vwEEFj1J41GYfXRFJvt6hv9k7iYtFuyEfhIV2IxCmoiaBVAJncEdPTDpa36\n qr5FinU3qmP9MHFxe9yvXFPmPucWGKCnI4KhNlLjWrZFbZSdKgpDc3xyo83C4f4V\n LO9XweW9Cfk6ngXvOA1XUQOf8QjQW25XrOdoiMElwJqD37lShH7KqZk4LMFYhAP5\n O3SsRh0wyaSJ8khjODOSnLAFzHcG4JwuGaHAgjgPDBEe/fFlzcQLXMa7PG5S3/eK\n rsQQfVDttrexHFZUSy3dxWv/9wlwkvrmX6q1H1se8NJ+49fE9sYRMN6CKDpwjnvm\n IOl2ZnkUg3NKKPGCRE9V4U925d3CThjN+WIp3SokRgK+Ta5/vNp+74JLcyfIXMIa\n y69Mv3AmX2q9rt4w8U9VasOVmEaPYg/VSMpaKDJeaVNHbepf8SCdxZqfTfRA+xRj\n GhPSBUUcIDLjHNKNB+aQf+mEqvjRJEThSlJqWek1O30YvWqjBf+j6hV9z3Xmn7TE\n XhbdnRlAYgLe5ZVprlmXMzM9KgU8pd+rpYBo5bms4SqsCQjSSvTN9q9pI6Xbv0xA\n Ky1UAKV8rIe0oOPDGDIz\n =pSoa\n -----END PGP SIGNATURE-----\n \n\nPrepare release 1.9.0 (#603)\n\n* Prepare release 1.9.0\n\n* typo\n\n* typo"
   }
 ]

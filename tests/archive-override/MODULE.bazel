@@ -27,6 +27,14 @@ archive_override(
     urls = ["https://github.com/bazelbuild/platforms/releases/download/1.0.0/platforms-1.0.0.tar.gz"],
 )
 
+# A module from git: the manifest holds its commit.
+bazel_dep(name = "bazel_skylib")
+git_override(
+    module_name = "bazel_skylib",
+    commit = "53f6d0dfe32d2f71e14d27b9ccf00688c156da22",
+    remote = "https://github.com/bazelbuild/bazel-skylib.git",
+)
+
 http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
 
 # Cached offline under the urls joined, and fetched by Nix from the second.

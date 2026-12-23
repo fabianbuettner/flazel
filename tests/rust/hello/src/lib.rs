@@ -20,6 +20,8 @@ pub fn render_config(config: &Config) -> Result<String, serde_json::Error> {
     serde_json::to_string(config)
 }
 
+pub const GREETING_KEY: [u8; 2] = hex_literal::hex!("cafe");
+
 pub async fn hello_async(name: &str) -> String {
     hello(name)
 }
@@ -29,6 +31,11 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
     use std::io::Write;
+
+    #[test]
+    fn a_crate_from_git() {
+        assert_eq!(GREETING_KEY, [0xca, 0xfe]);
+    }
 
     #[test]
     fn hello_world() {

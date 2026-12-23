@@ -315,12 +315,14 @@ rec {
         (bazelWithUsrBinEnv { inherit pkgs bazel; })
         pkgs.coreutils
       ]
+      ++ pkgs.lib.optional (caches.gitConfig != null) pkgs.gitMinimal
       ++ nativeBuildInputs;
 
       inherit buildInputs;
 
       buildPhase = ''
         export HOME=$TMPDIR
+        ${pkgs.lib.optionalString (caches.gitConfig != null) "export GIT_CONFIG_GLOBAL=${caches.gitConfig}"}
         ${pkgs.lib.optionalString (diskCache != null) ''
           # A copy: Bazel writes to its disk cache.
           cp -r --no-preserve=mode ${diskCache} $TMPDIR/disk-cache

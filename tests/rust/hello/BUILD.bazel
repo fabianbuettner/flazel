@@ -9,6 +9,7 @@ rust_library(
         "src/no_std_compat.rs",
     ],
     deps = [
+        "@crate_vendor//:hex-literal",
         "@crate_vendor//:serde",
         "@crate_vendor//:serde_json",
         "@crate_vendor//:tokio",

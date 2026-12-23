@@ -349,6 +349,13 @@ repos automatically, with no hand-maintained list. The committed defs plus
 crate archives from `mkBcrCaches` make the build fully offline. Working
 example: [`tests/rust/`](tests/rust/).
 
+A Cargo git dependency works the same way, also one in a subdirectory of its
+repository:
+
+```toml
+hex-literal = { git = "https://github.com/RustCrypto/utils", tag = "hex-literal-v0.4.1" }
+```
+
 ### The archives a build fetches
 
 `mkBcrCaches` takes the registry files from the lockfile and every archive
@@ -404,8 +411,16 @@ afresh, with the same groups, and compares it with the committed file,
 printing the urls of each `missing:` and `extra:` download and exiting 3 on
 any difference, so a CI step catches a stale manifest in both directions. Any
 other failure (a missing file, a failed probe build) exits with another
-non-zero status. A `git_override`, and any module download without a sha256
-integrity, are refused.
+non-zero status. A module download without a sha256 integrity is refused.
+
+A git repository a build fetches, a Cargo git dependency or a `git_override`,
+is recorded by its remote, its commit and the commit object. Nix fetches the
+sources with `builtins.fetchGit`, while it evaluates and with your git
+credentials, so a private repository works too. In `mkDerivation` Bazel's git
+finds a repository made from them in place of the remote; its commit has the
+recorded name only if nothing in it differs. The dev shell fetches from the
+remote. A repository with submodules, and one that names no full commit, are
+refused.
 
 `parseArchiveManifest` fails evaluation when the file is absent, so a manifest
 that is not tracked by git cannot silently empty the cache. The dev shell
@@ -1223,8 +1238,8 @@ and type `--config=asan`.
 ### Bazel modules with no registry entry
 
 A module fetched by URL is an `archive_override` in `MODULE.bazel`, patches
-allowed; `flazel-lock-archives` puts its archive in the manifest, which serves it
-offline (see [The archives a build fetches](#the-archives-a-build-fetches)). A
+allowed, and one fetched from git a `git_override`; `flazel-lock-archives` puts
+its archive or commit in the manifest, which serves it offline (see [The archives a build fetches](#the-archives-a-build-fetches)). A
 module a flake builds goes through
 [`moduleOverrides`](#bazel-modules-from-flake-inputs-moduleoverrides).
 
@@ -1252,7 +1267,8 @@ it in `MODULE.bazel` the normal way (with its `integrity`/`build_file`);
 [The archives a build fetches](#the-archives-a-build-fetches)).
 
 `archives` is a list of `{ urls; sha256; canonical_id; }`, one per download,
-seeded into the repo cache by sha256. Nix fetches from the urls in order.
+seeded into the repo cache by sha256, and of `{ git; commit; object; }`, one per
+git commit. Nix fetches from the urls in order.
 Bazel finds a cached download only under the id it downloads with: the
 `canonical_id` the repository sets, else its urls joined by spaces, so both
 are recorded as the spec has them (`canonical_id` is `""` when unset). List

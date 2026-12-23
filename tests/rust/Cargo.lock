@@ -125,12 +125,18 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 name = "hello"
 version = "0.1.0"
 dependencies = [
+ "hex-literal",
  "proptest",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
 ]
+
+[[package]]
+name = "hex-literal"
+version = "0.4.1"
+source = "git+https://github.com/RustCrypto/utils?tag=hex-literal-v0.4.1#b8bd42f441f8e2987ded60fbaa809e7bf9d17a8e"
 
 [[package]]
 name = "id-arena"

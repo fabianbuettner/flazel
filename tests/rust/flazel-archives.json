@@ -817,5 +817,10 @@
     ],
     "sha256": "b8848ee67ecc8aedbaf3e4122217aff892639231befc6a1b58d29fff4c2cabaa",
     "canonical_id": ""
+  },
+  {
+    "git": "https://github.com/RustCrypto/utils",
+    "commit": "b8bd42f441f8e2987ded60fbaa809e7bf9d17a8e",
+    "object": "tree 7c55d27f4ef9f506a849e7da197a10cd88630a03\nparent 13385f64b2d38bf9c0bc908e577c9f9c9b5b84d9\nauthor Artyom Pavlov <newpavlov@gmail.com> 1680696528 +0000\ncommitter GitHub <noreply@github.com> 1680696528 +0000\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n wsBcBAABCAAQBQJkLWTQCRBK7hj4Ov3rIwAALjUIAFJ2kyQb2Ouqsj6Ile1noPk9\n Dj2QqIkVUsT2HvXdFmfoBU+L3xdF7YORVf47ufMgCq8gmIYlIHzRGQeXO/H9LCyo\n PNd5lSJIYNUap+pyNI3KExw9STTQruMFF5zT0kc68uf4WQG6GLBF+PnUGjwy+frr\n r99RburHYg3fkGE7/Lylfn9o3+J5x6SntjD132tAmPJCPimiMtp4L9WKL+55udcT\n KN5WLf9xswCLL5tUMtezkskkqsppv2uWn3D+xTbnfvQKuPzHTM+ZkqHbm44Qa9Ju\n DRW0ZgkI68cM6cOvdqe/d0kv2xVWPC81wXVi+HcDJwD7pTQ5WwSWQtzL9+8cV8k=\n =3lAT\n -----END PGP SIGNATURE-----\n \n\nhex-literal: enforce const evaluation (#889)\n\n"
   }
 ]

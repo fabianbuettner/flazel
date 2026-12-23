@@ -40,14 +40,19 @@
         "sha256"
         "canonical_id"
       ];
+      gitFields = [
+        "git"
+        "commit"
+        "object"
+      ];
       # A flake's files are read from its store copy; name them from its root.
       inStore = builtins.match "${builtins.storeDir}/[^/]+/(.*)" (toString path);
       shown = if inStore == null then toString path else builtins.head inStore;
     in
-    if builtins.all (e: builtins.all (f: e ? ${f}) fields) entries then
+    if builtins.all (e: builtins.all (f: e ? ${f}) (if e ? git then gitFields else fields)) entries then
       entries
     else
-      throw "${shown}: an entry lacks urls, sha256 or canonical_id. Replace it with [] and regenerate it with flazel-lock-archives; in a project with Bazel variants, replace every locks/*.archives.json too, since update-locks enters each variant's dev shell, which reads its own.";
+      throw "${shown}: an entry lacks urls, sha256 or canonical_id, or git, commit or object. Replace it with [] and regenerate it with flazel-lock-archives; in a project with Bazel variants, replace every locks/*.archives.json too, since update-locks enters each variant's dev shell, which reads its own.";
 
   # Generate BCR caches from lock file
   mkBcrCaches =
@@ -91,6 +96,55 @@
         builtins.attrNames (lockFile.registryFileHashes or { })
       );
 
+      gitPins = builtins.filter (a: a ? git) archives;
+
+      # A repository with the pinned commits of one remote, made from their
+      # sources and commit objects. Git names a commit by its content, so the
+      # names coming out right verifies both.
+      mirrorOf =
+        remote: pins:
+        pkgs.runCommand "flazel-git-mirror" { nativeBuildInputs = [ pkgs.gitMinimal ]; } ''
+          export GIT_DIR=$out
+          git init --quiet --bare $out
+          # The files as they are, whatever a .gitattributes of theirs asks.
+          mkdir -p $out/info
+          echo '* -text -filter -ident -working-tree-encoding' > $out/info/attributes
+          ${pkgs.lib.concatMapStrings (p: ''
+            export GIT_INDEX_FILE=$TMPDIR/index-${p.commit}
+            git --work-tree=${
+              builtins.fetchGit {
+                url = remote;
+                rev = p.commit;
+                shallow = true;
+                exportIgnore = false;
+              }
+            } add --all --force .
+            tree=$(git write-tree)
+            object=${pkgs.writeText "commit-${p.commit}" p.object}
+            made=$(git hash-object -t commit -w $object)
+            if [ "$made" != ${p.commit} ] || [ "$(head -n 1 $object)" != "tree $tree" ]; then
+              echo "flazel: the sources of ${p.commit} do not make that commit" >&2
+              exit 1
+            fi
+            echo ${p.commit} >> $out/shallow
+            git update-ref refs/heads/flazel-${p.commit} ${p.commit}
+          '') pins}
+        '';
+
+      # Sends git to the mirrors in place of the remotes; null without any.
+      gitConfig =
+        if gitPins == [ ] then
+          null
+        else
+          pkgs.writeText "flazel-gitconfig" (
+            pkgs.lib.concatStrings (
+              pkgs.lib.mapAttrsToList (remote: pins: ''
+                [url "file://${mirrorOf remote pins}"]
+                  insteadOf = ${builtins.toJSON remote}
+              '') (builtins.groupBy (p: p.git) gitPins)
+            )
+          );
+
       # Registry files are verified against the lockfile's hashes and looked up
       # in this cache by them, so Bazel resolves modules without reading the
       # registry at all.
@@ -121,14 +175,14 @@
         )}
 
         ${builtins.concatStringsSep "\n" (
-          map (
-            a: ''add_to_cache "${fetchArchive a}" "${toHex a.sha256}" "${idHash (canonicalId a)}"''
-          ) archives
+          map (a: ''add_to_cache "${fetchArchive a}" "${toHex a.sha256}" "${idHash (canonicalId a)}"'') (
+            builtins.filter (a: a ? urls) archives
+          )
         )}
       '';
 
     in
     {
-      inherit bazelRepoCache;
+      inherit bazelRepoCache gitConfig;
     };
 }
