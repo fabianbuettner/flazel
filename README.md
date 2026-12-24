@@ -22,7 +22,7 @@ One `nix develop` gives you a hermetic compiler, linker and libc. One `bazel bui
 
 - **Nix-provided rustc** threaded into Bazel (rules_rust downloads unpatched ELF binaries that segfault on NixOS. flazel uses rust-overlay's patchelf'd toolchain instead)
 - **crate_universe**: Cargo deps resolved to Bazel targets. rules_rust's splice needs a host rustc that segfaults on NixOS; flazel overrides it with the Nix toolchain. Vendor the defs for fully offline builds (see [Offline Rust](#offline-rust))
-- **Cross-compilation**: `aarch64-apple-ios`, `aarch64-unknown-linux-musl`, anything rustc supports
+- **Cross-compilation**: `aarch64-apple-ios`, `aarch64-unknown-linux-musl`, `wasm32-unknown-unknown` for browsers, anything rustc supports
 - **Dev shell**: rustc, cargo, clippy, rustfmt, nextest, cargo-llvm-cov, cargo-deny, bacon
 
 ### SystemVerilog
@@ -685,6 +685,10 @@ For Rust cross-targets that lack a real CC toolchain (e.g., iOS from a Linux hos
 ```starlark
 nix_cc.stub(name = "ios", target_cpu = "aarch64", target_os = "ios")
 ```
+
+Browsers need no stub, as Rust brings its own linker for WebAssembly. A module for them is a
+`rust_shared_library` with `platform = "@rules_rust//rust/platform:wasm32"`
+([`tests/rust/`](tests/rust/)).
 
 ## Clang
 

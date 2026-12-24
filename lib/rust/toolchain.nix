@@ -91,6 +91,21 @@ let
       inherit cpu os;
     };
 
+  # Browsers have no system. rules_rust's platform for them,
+  # @rules_rust//rust/platform:wasm32, says so with a constraint of its own.
+  targetConstraints =
+    { cpu, os }:
+    if cpu == "wasm32" && os == "unknown" then
+      [
+        "@platforms//cpu:wasm32"
+        "@rules_rust//rust/platform/os:unknown"
+      ]
+    else
+      [
+        (platform.cpuConstraint cpu)
+        (platform.osConstraint os)
+      ];
+
   # Native libs the rust stdlib links, per system, mirroring rules_rust's
   # system_to_stdlib_linkflags. Apple targets use libSystem (not -lpthread/-ldl,
   # which don't exist there); bare metal links nothing. Returns a Starlark list
@@ -100,6 +115,7 @@ let
     let
       bySystem = {
         none = [ ];
+        unknown = [ ];
         darwin = [
           "-lSystem"
           "-lresolv"
@@ -171,6 +187,12 @@ let
         srcs = glob(["lib/rustlib/${execTriple}/bin/llvm-profdata"], allow_empty = True),
     )
 
+    # Links WebAssembly, which has no C++ toolchain.
+    filegroup(
+        name = "rust_lld",
+        srcs = glob(["lib/rustlib/${execTriple}/bin/rust-lld"], allow_empty = True),
+    )
+
     ${builtins.concatStringsSep "\n" (
       map (
         target:
@@ -178,6 +200,7 @@ let
           sanitized = builtins.replaceStrings [ "-" ] [ "_" ] target;
           info = rustTargetInfo target;
           stdlibLinkflags = rustStdlibLinkflags info.os;
+          forBrowsers = info.os == "unknown";
         in
         ''
           rust_stdlib_filegroup(
@@ -201,17 +224,19 @@ let
               llvm_profdata = ":llvm_profdata",
               exec_triple = "${execTriple}",
               target_triple = "${target}",
-              binary_ext = "",
+              binary_ext = "${if forBrowsers then ".wasm" else ""}",
               staticlib_ext = ".a",
-              dylib_ext = ".so",
+              dylib_ext = "${if forBrowsers then ".wasm" else ".so"}",
               stdlib_linkflags = ${stdlibLinkflags},
+              linker = ${if forBrowsers then ''":rust_lld"'' else "None"},
+              linker_type = ${if forBrowsers then ''"direct"'' else "None"},
               default_edition = "${edition}",
           )
 
           toolchain(
               name = "rust_toolchain_${sanitized}",
               exec_compatible_with = ["${execCpuConstraint}", "${execOsConstraint}"],
-              target_compatible_with = ["${platform.cpuConstraint info.cpu}", "${platform.osConstraint info.os}"],
+              target_compatible_with = ${builtins.toJSON (targetConstraints info)},
               toolchain = ":rust_toolchain_${sanitized}_impl",
               toolchain_type = "@rules_rust//rust:toolchain_type",
           )

@@ -41,6 +41,7 @@
             "x86_64-unknown-linux-gnu"
             "aarch64-apple-ios"
             "aarch64-unknown-linux-musl"
+            "wasm32-unknown-unknown"
           ];
         };
 
@@ -85,12 +86,17 @@
             ccToolchains.default = ccCfg;
             name = "flazel-rust-crates${variant.suffix}";
             src = ./.;
-            bazelCommand = "build //hello:hello_bin";
+            bazelCommand = "build //hello:hello_bin //hello:browser";
             installPhase = ''
               got=$(./bazel-bin/hello/hello_bin)
               echo "binary: $got"
               [ "$got" = "Hello, flazel!" ] || {
                 echo "FAIL: $got" >&2
+                exit 1
+              }
+              module=$(find -L bazel-out -name '*browser*.wasm' | head -1)
+              [ "$(head -c 4 "$module" | od -An -tx1)" = " 00 61 73 6d" ] || {
+                echo "FAIL: $module is not WebAssembly" >&2
                 exit 1
               }
               mkdir -p "$out"

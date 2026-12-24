@@ -1,4 +1,4 @@
-load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_clippy", "rust_library", "rust_test", "rustfmt_test")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_clippy", "rust_library", "rust_shared_library", "rust_test", "rustfmt_test")
 
 exports_files(["Cargo.toml"])
 
@@ -29,6 +29,14 @@ rust_test(
         "@crate_vendor//:proptest",
         "@crate_vendor//:tempfile",
     ],
+)
+
+# For browsers, whatever the platform of the build.
+rust_shared_library(
+    name = "browser",
+    srcs = ["src/browser.rs"],
+    platform = "@rules_rust//rust/platform:wasm32",
+    deps = ["@crate_vendor//:serde_json"],
 )
 
 rust_library(
