@@ -14,8 +14,8 @@ which brought `--all_repos`, is refused by the dev shell.
 A repository's downloads are declared together, and only if each names
 urls and a sha256. A repository a module extension or use_repo_rule
 generates carries `_original_name` in its spec; one that falls short is
-skipped, and refused if a build downloads its archive, where the archive
-names a sha256. Any other is a module's: one that falls short is skipped if
+skipped, and refused if a build fetches it, where its archive names a
+sha256. Any other is a module's: one that falls short is skipped if
 it is local, and refused otherwise, since the manifest could not make it
 offline.
 
@@ -23,10 +23,11 @@ A git repository is declared by its remote and commit. Its entry carries the
 commit object, from which, with the sources, the offline build makes the
 commit again (bcr-cache.nix).
 
-The declared set is cut down to what analyses of the build, one per
-argument group, each in a probe output base, download into an empty
-repository cache; each probe's directories and server are removed on every
-exit. Every bazel call reads MODULE.bazel.lock and none writes it.
+The declared set is cut down to the repositories that analyses of the build,
+one per argument group, fetch into a probe output base each. Where Bazel
+gets them from, a cache or the network, makes no difference. Each probe's
+directory and server are removed on every exit. Every bazel call reads
+MODULE.bazel.lock and none writes it.
 """
 import argparse
 import base64
@@ -171,15 +172,16 @@ def complete(d):
 
 
 def declared_entries(blocks):
-    """(every download the repositories declare, the generated repositories
-    skipped for an incomplete download); see the module docstring."""
-    entries = set()
+    """(the downloads of each repository by its canonical name, the generated
+    repositories skipped for an incomplete download); see the module
+    docstring."""
+    entries = {}
     skipped = []
     for block in blocks:
         source = [] if block["git"] else [block["archive"]]
         downloads = [*source, *block["extra"]]
         if all(map(complete, downloads)):
-            entries.update(downloads)
+            entries[block["canonical"]] = downloads
         elif block["generated"]:
             skipped.append(block)
         elif not (block["builtin"] or block["rule"] in LOCAL_RULES):
@@ -192,12 +194,12 @@ def declared_entries(blocks):
     return entries, skipped
 
 
-def refuse_fetched_skipped(skipped, observed):
-    """Exits if a build downloaded the archive of a skipped repository: the
-    offline build would fail on the download the manifest cannot hold."""
+def refuse_fetched_skipped(skipped, fetched):
+    """Exits if a build fetched a skipped repository whose archive names a
+    sha256: the offline build would fail on the download the manifest cannot
+    hold."""
     for block in skipped:
-        sha256 = block["archive"][1]
-        if sha256 and sha256.lower() in observed:
+        if block["archive"][1] and block["canonical"] in fetched:
             urls, _, _ = next(
                 d for d in [block["archive"], *block["extra"]]
                 if not complete(d)
@@ -211,17 +213,16 @@ def refuse_fetched_skipped(skipped, observed):
             )
 
 
-def probe_args(build_args, repository_cache):
+def probe_args(build_args):
     """build_args with the probe's own options last among the options, so a
     --config the caller passes cannot override them.
 
     The probe analyzes only, on the premise that analysis fetches what the
     build reads. Where a full build observes more (compare both with
     --output), pass --build. The verb is `build`: options under `test:` and
-    downloads only `bazel test` makes are not observed unless passed here.
+    what only `bazel test` fetches are not observed unless passed here.
     """
     own = [
-        "--repository_cache=" + repository_cache,
         # The workspace's bazel-* links would point into the deleted probe.
         "--symlink_prefix=/",
         LOCKFILE,
@@ -282,11 +283,10 @@ def probe_path(prefix):
     return os.path.join(tempfile.gettempdir(), prefix + secrets.token_hex(8))
 
 
-def probe(base, repository_cache, build_args):
-    """Runs the observing build: (observed sha256s and names of fetched
-    repositories, None), or (None, its stderr) if it failed or a signal
-    stopped it."""
-    os.mkdir(repository_cache, 0o700)
+def probe(base, build_args):
+    """Runs the observing build: (canonical names of the repositories it
+    fetched, None), or (None, its stderr) if it failed or a signal stopped
+    it."""
     os.mkdir(base, 0o700)
     if deferred["signum"]:
         return None, ""
@@ -298,7 +298,7 @@ def probe(base, repository_cache, build_args):
             # before it can shut the server down.
             "--max_idle_secs=60",
             "build",
-            *probe_args(build_args, repository_cache),
+            *probe_args(build_args),
         ],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
@@ -313,11 +313,7 @@ def probe(base, repository_cache, build_args):
         deferred["child"] = None
     if child.returncode != 0:
         return None, err
-    cadir = os.path.join(repository_cache, "content_addressable", "sha256")
-    observed = set(os.listdir(os.path.join(base, "external")))
-    if os.path.isdir(cadir):
-        observed |= {h.lower() for h in os.listdir(cadir)}
-    return observed, None
+    return set(os.listdir(os.path.join(base, "external"))), None
 
 
 def shutdown_probe(base):
@@ -332,56 +328,48 @@ def shutdown_probe(base):
 
 
 def observe(build_args):
-    """sha256s a build downloads into an empty repository cache, and the
-    names of the repositories it fetches.
+    """Canonical names of the repositories a build fetches.
 
     A fresh output base is required, not optional: this process has already
     run `bazel mod`, so the warm one holds every external repo and a probe
     against it would observe nothing.
     """
-    repository_cache = probe_path("flazel-observe-")
     base = probe_path("flazel-obase-")
+    failure = None
     deferred["active"] = True
     try:
-        observed, error = probe(base, repository_cache, build_args)
+        fetched, error = probe(base, build_args)
     finally:
         if os.path.isdir(base):
             shutdown_probe(base)
-        failures = [
-            reason
-            for reason in (
-                remove_tree(p) for p in (base, repository_cache)
-                if os.path.lexists(p)
-            )
-            if reason
-        ]
+            failure = remove_tree(base)
         deferred["active"] = False
-    for reason in failures:
-        print(reason, file=sys.stderr)
+    if failure:
+        print(failure, file=sys.stderr)
     if deferred["signum"]:
         exit_for(deferred["signum"])
-    if failures:
+    if failure:
         sys.exit(1)
-    if observed is None:
+    if fetched is None:
         sys.stderr.write(error)
         sys.exit("the observing build failed; check its arguments")
-    return observed
+    return fetched
 
 
-def manifest_of(entries, observed):
-    """The declared downloads the builds make, sorted by url. Each is kept,
-    also where two share their bytes, since Bazel looks a download up by its
-    urls or canonical id too. Empty only when nothing is declared: a
-    declared set the probes saw none of means they observed the wrong
-    builds."""
-    kept = {d for d in entries if d[1].lower() in observed}
-    if entries and not kept:
+def manifest_of(entries, fetched):
+    """The downloads of the repositories the builds fetch, sorted by url. Each
+    is kept, also where two share their bytes, since Bazel looks a download up
+    by its urls or canonical id too. Empty only when nothing is declared:
+    probes that fetched nothing declared observed the wrong builds."""
+    declared = {d for downloads in entries.values() for d in downloads}
+    kept = {d for name in entries.keys() & fetched for d in entries[name]}
+    if declared and not kept:
         sys.exit(
-            f"observed none of the {len(entries)} declared archives; "
+            f"observed none of the {len(declared)} declared archives; "
             "refusing an empty manifest"
         )
     print(
-        f"observed {len(kept)} of {len(entries)} declared archives",
+        f"observed {len(kept)} of {len(declared)} declared archives",
         file=sys.stderr,
     )
     return [as_entry(d) for d in sorted(kept)]
@@ -421,12 +409,12 @@ def as_git_entry(pin):
     return {"git": remote, "commit": commit, "object": text}
 
 
-def git_entries(blocks, observed):
+def git_entries(blocks, fetched):
     """The entries of the commits the builds fetch, sorted by remote."""
     return [
         as_git_entry(pin)
         for pin in sorted({
-            b["git"] for b in blocks if b["git"] and b["canonical"] in observed
+            b["git"] for b in blocks if b["git"] and b["canonical"] in fetched
         })
     ]
 
@@ -439,11 +427,11 @@ def derive(build_arg_groups):
     # Every repo a ruleset could create is declared, and Bazel fetches them
     # lazily, so crate_universe declares one repo per Cargo-lockfile crate
     # while a build links a fraction.
-    observed = set()
+    fetched = set()
     for build_args in build_arg_groups:
-        observed |= observe(build_args)
-    refuse_fetched_skipped(skipped, observed)
-    return manifest_of(entries, observed) + git_entries(blocks, observed)
+        fetched |= observe(build_args)
+    refuse_fetched_skipped(skipped, fetched)
+    return manifest_of(entries, fetched) + git_entries(blocks, fetched)
 
 
 def as_set(manifest):
@@ -523,7 +511,7 @@ def parse_args(argv):
         f"[-- BAZEL_BUILD_ARGS... [{GROUP_SEPARATOR} BAZEL_BUILD_ARGS...]...]",
         description="Write the archive manifest of the builds that the "
         f"BAZEL_BUILD_ARGS groups, separated by {GROUP_SEPARATOR}, describe "
-        "(default //...): the union of what each downloads.",
+        "(default //...): the union of what each fetches.",
     )
     parser.add_argument(
         "--check",

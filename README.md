@@ -370,9 +370,9 @@ archive. The dev shell ships `flazel-lock-archives` for that. It asks Bazel for
 the spec of every repository of the resolution, in one `bazel mod show_repo
 --all_repos`; the dev shell refuses a Bazel older than 8.6, which brought it.
 Each archive a spec names is declared, a module's registry patches and overlay
-files included. The tool then analyzes the build against an empty repository
-cache and keeps the declared archives that were fetched. Commit the manifest
-and wire it in:
+files included. The tool then analyzes the build in an empty output base and
+keeps the archives of the repositories fetched there. Commit the manifest and
+wire it in:
 
 ```nix
 caches = flazel.lib.mkBcrCaches {

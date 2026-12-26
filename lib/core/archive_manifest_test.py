@@ -18,6 +18,7 @@ and a use_repo_rule http_file named two_urls with archive-override's urls.
 """
 import hashlib
 import importlib.util
+import io
 import os
 import shutil
 import stat
@@ -89,7 +90,8 @@ def answering(text):
 
 
 def declared(text):
-    return am.declared_entries(am.parse_blocks(text))[0]
+    entries = am.declared_entries(am.parse_blocks(text))[0]
+    return {d for downloads in entries.values() for d in downloads}
 
 
 class OverrideEntries(unittest.TestCase):
@@ -226,6 +228,7 @@ TWO_URLS = (
 )
 ZLIB_INTEGRITY = "sha256-uzKaCizQJ00FUZ1hxmfAYuBpkNcuEl7i36jeZPARnRY="
 PYBIND11 = "https://github.com/pybind/pybind11/archive/v2.12.0.zip"
+SPOKE_REPO = "helper++ext+spoke"
 SPOKE = (
     (BCR + "lz4/1.9.4/patches/module_dot_bazel.patch",),
     "57c193f93f7fce3b03ddcebb989e2a549a0e911e156655e7a5797a6ff14a23f6",
@@ -233,6 +236,7 @@ SPOKE = (
 )
 
 
+PYBIND11_REPO = "pybind11_bazel++internal_configure_extension+pybind11"
 # An archive sha256 no repository of the all_repos dumps declares.
 OWN_SHA = "abcdef0123456789" * 4
 
@@ -398,7 +402,7 @@ class GitCommits(unittest.TestCase):
 
 
 class Derive(unittest.TestCase):
-    """derive() asks one show_repo --all_repos and keeps what is observed."""
+    """derive() asks one show_repo --all_repos and keeps what is fetched."""
 
     def setUp(self):
         self.saved = (am.bazel, am.observe)
@@ -406,7 +410,7 @@ class Derive(unittest.TestCase):
     def tearDown(self):
         am.bazel, am.observe = self.saved
 
-    def all_repos(self, observed_per_group, text=None):
+    def all_repos(self, fetched_per_group, text=None):
         text = dump(9, "all_repos") if text is None else text
 
         def fake_bazel(*args):
@@ -415,28 +419,22 @@ class Derive(unittest.TestCase):
             return text
 
         am.bazel = fake_bazel
-        am.observe = lambda build_args: observed_per_group[build_args[0]]
+        am.observe = lambda build_args: fetched_per_group[build_args[0]]
 
-    def refused(self, archive_hash):
+    def test_a_fetched_skipped_repository_is_refused_naming_it(self):
         self.all_repos(
-            {"//...": {OWN_SHA}},
-            with_generated_archive(archive_hash, "sha384-x"),
+            {"//...": {PYBIND11_REPO}},
+            with_generated_archive(f'sha256 = "{OWN_SHA}"', "sha384-x"),
         )
         with self.assertRaises(SystemExit) as cm:
             am.derive([["//..."]])
-        self.assertRegex(str(cm.exception.code), r"repository \S+\+pybind11 ")
+        self.assertIn(f"repository {PYBIND11_REPO} ", str(cm.exception.code))
         self.assertIn("https://x.invalid/fix.patch names no sha256",
                       str(cm.exception.code))
 
-    def test_a_fetched_skipped_repository_is_refused_naming_it(self):
-        self.refused(f'sha256 = "{OWN_SHA}"')
-
-    def test_an_uppercase_sha256_matches_the_observed_lowercase(self):
-        self.refused(f'sha256 = "{OWN_SHA.upper()}"')
-
     def test_an_unfetched_skipped_repository_stays_out(self):
         self.all_repos(
-            {"//...": {SPOKE[1]}},
+            {"//...": {SPOKE_REPO}},
             with_generated_archive(f'sha256 = "{OWN_SHA}"', "sha384-x"),
         )
         self.assertEqual(
@@ -444,20 +442,20 @@ class Derive(unittest.TestCase):
         )
 
     def test_an_unimported_spoke_reaches_the_manifest(self):
-        self.all_repos({"//...": {SPOKE[1]}})
+        self.all_repos({"//...": {SPOKE_REPO}})
         self.assertEqual(
             am.derive([["//..."]]),
             [{"urls": list(SPOKE[0]), "sha256": SPOKE[1], "canonical_id": ""}],
         )
 
     def test_a_repository_no_build_fetches_stays_out(self):
-        self.all_repos({"//...": set(ZLIB)})
+        self.all_repos({"//...": {"zlib+", "bazel_tools"}})
         self.assertEqual(
             {e["sha256"] for e in am.derive([["//..."]])}, set(ZLIB)
         )
 
     def test_the_groups_observed_are_unioned(self):
-        self.all_repos({"a": set(ZLIB), "b": {SPOKE[1]}})
+        self.all_repos({"a": {"zlib+"}, "b": {SPOKE_REPO}})
         self.assertEqual(
             {e["sha256"] for e in am.derive([["a"], ["b"]])},
             set(ZLIB) | {SPOKE[1]},
@@ -636,17 +634,66 @@ class ManifestOf(unittest.TestCase):
     def test_two_urls_sharing_their_bytes_are_both_kept(self):
         other = ((URL + ".mirror",), SHA, "")
         self.assertEqual(
-            am.manifest_of({ARCHIVE, other}, {SHA}),
+            am.manifest_of({"a": [ARCHIVE], "b": [other]}, {"a", "b"}),
             [am.as_entry(ARCHIVE), am.as_entry(other)],
         )
 
     def test_nothing_declared_gives_an_empty_manifest(self):
-        self.assertEqual(am.manifest_of(set(), {SHA}), [])
+        self.assertEqual(am.manifest_of({}, {"a"}), [])
 
-    def test_nothing_observed_of_a_declared_set_is_refused(self):
+    def test_nothing_fetched_of_a_declared_set_is_refused(self):
         with self.assertRaises(SystemExit) as cm:
-            am.manifest_of({ARCHIVE}, {"00" * 32})
+            am.manifest_of({"a": [ARCHIVE]}, {"b"})
         self.assertIn("refusing an empty manifest", str(cm.exception.code))
+
+
+class Observe(unittest.TestCase):
+    """observe() with a stand-in for Bazel that runs a shell line."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        for name, value in (("PATH", self.dir.name + ":" + os.environ["PATH"]),
+                            ("TMPDIR", self.dir.name)):
+            before = os.environ.get(name)
+            os.environ[name] = value
+            self.addCleanup(self.restore, name, before)
+        tempfile.tempdir = None
+
+    @staticmethod
+    def restore(name, before):
+        tempfile.tempdir = None
+        if before is None:
+            del os.environ[name]
+        else:
+            os.environ[name] = before
+
+    def bazel(self, build):
+        path = os.path.join(self.dir.name, "bazel")
+        with open(path, "w") as f:
+            f.write(f"""#!{shutil.which("sh")}
+base=${{1#--output_base=}}
+case "$*" in *" build "*) {build} ;; esac
+""")
+        os.chmod(path, 0o755)
+
+    def test_the_repositories_in_the_output_base_are_the_fetched_ones(self):
+        # A repository taken from a cache is a link there.
+        self.bazel('mkdir -p $base/external/a; ln -s /cache $base/external/b')
+        self.assertEqual(am.observe(["//..."]), {"a", "b"})
+        self.assertEqual(os.listdir(self.dir.name), ["bazel"])
+
+    def test_a_failed_build_shows_its_error(self):
+        self.bazel("echo why >&2; exit 1")
+        stderr, sys.stderr = sys.stderr, io.StringIO()
+        try:
+            with self.assertRaises(SystemExit) as cm:
+                am.observe(["//..."])
+            self.assertEqual(sys.stderr.getvalue(), "why\n")
+        finally:
+            sys.stderr = stderr
+        self.assertIn("the observing build failed", str(cm.exception.code))
+        self.assertEqual(os.listdir(self.dir.name), ["bazel"])
 
 
 class Signals(unittest.TestCase):

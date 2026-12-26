@@ -188,6 +188,7 @@
               ''
                 ${pkgs.python3}/bin/python3 -I ${./lib/core/archive_manifest_test.py} \
                   ${./lib/core/archive_manifest.py} ${./lib/core/testdata}
+                ${import ./lib/core/archive-manifest.nix { inherit pkgs; }}/bin/flazel-lock-archives --help
                 touch $out
               '';
 
